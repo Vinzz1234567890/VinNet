@@ -154,6 +154,7 @@ function SetLanguage(Name) {
 function ApplyStaticText() {
     for (const Element of document.querySelectorAll('[data-i18n]')) Element.textContent = T(Element.dataset.i18n);
     for (const Element of document.querySelectorAll('[data-i18n-aria]')) Element.setAttribute('aria-label', T(Element.dataset.i18nAria));
+    for (const Element of document.querySelectorAll('[data-i18n-placeholder]')) Element.placeholder = T(Element.dataset.i18nPlaceholder);
 }
 
 SetLanguage(ReadCachedLanguage() || DetectLanguage());
@@ -256,6 +257,7 @@ function SetActivePage(ID) {
     UpdateNavigationIcons();
     UpdateHeader(Page[ID]);
     if (ID === 'Dashboard') LoadProcessID();
+    if (ID === 'Profiles') LoadProfiles();
 }
 
 function CommitTargetIndex() {
@@ -1331,6 +1333,110 @@ function RenderRows(ContainerID, Rows) {
     }
 }
 
+const Profiles = { Apps: [], Loaded: false, ShowSystem: true, Query: '' };
+let AppSearchTimer = 0;
+
+function ParseJSON(Text) {
+    try { return JSON.parse(Text); } catch { return null; }
+}
+
+function PackageNames(Out) {
+    return Out.split('\n').map(Line => Line.trim().replace(/^package:/, '')).filter(Boolean);
+}
+
+async function LoadApps() {
+    const K = window.ksu || {};
+    let Names = null;
+    if (typeof K.listPackages === 'function') {
+        try { Names = ParseJSON(K.listPackages('all')); } catch (Err) { Log('Apps', `listPackages | ${Err || 'failed'}`); }
+    }
+    if (!Names && typeof K.listAllPackages === 'function') {
+        try { Names = ParseJSON(K.listAllPackages()); } catch (Err) { Log('Apps', `listAllPackages | ${Err || 'failed'}`); }
+    }
+    const Bridge = Array.isArray(Names) && Names.length > 0;
+    if (!Bridge) {
+        const Out = await exec('pm list packages').catch(Err => { Log('Apps', `pm list | ${Err || 'failed'}`); return ''; });
+        Names = PackageNames(Out);
+    }
+    Names = [...new Set(Names || [])];
+    if (!Names.length) { Log('Apps', 'no packages reported', 'Debug'); return; }
+
+    const Infos = new Map();
+    if (typeof K.getPackagesInfo === 'function') {
+        try {
+            for (const Info of ParseJSON(K.getPackagesInfo(JSON.stringify(Names))) || []) {
+                if (Info && Info.packageName && !Info.error) Infos.set(Info.packageName, Info);
+            }
+        } catch (Err) { Log('Apps', `getPackagesInfo | ${Err || 'failed'}`); }
+    }
+
+    let SystemSet = null;
+    if (typeof K.listPackages === 'function') {
+        try { SystemSet = new Set(ParseJSON(K.listPackages('system')) || []); } catch (e) { }
+    }
+    if (!SystemSet) {
+        const Out = await exec('pm list packages -s').catch(() => '');
+        SystemSet = new Set(PackageNames(Out));
+    }
+
+    Profiles.Apps = Names.map(Package => {
+        const Info = Infos.get(Package) || {};
+        return {
+            Package,
+            Label: Info.appLabel || Package,
+            System: Info.isSystem != null ? Boolean(Info.isSystem) : SystemSet.has(Package),
+            Icon: Bridge ? `ksu://icon/${Package}` : '',
+        };
+    }).sort((A, B) => A.Label.localeCompare(B.Label, undefined, { sensitivity: 'base' }));
+    Log('Apps', `${Profiles.Apps.length} from ${Bridge ? 'manager' : 'pm'}`, 'Debug');
+}
+
+function RenderApps() {
+    const Container = document.getElementById('AppList');
+    const Template = document.getElementById('AppRowTemplate');
+    if (!Container || !Template) return;
+    const Query = Profiles.Query.trim().toLowerCase();
+    const Visible = Profiles.Apps.filter(App =>
+        (Profiles.ShowSystem || !App.System) &&
+        (!Query || App.Label.toLowerCase().includes(Query) || App.Package.toLowerCase().includes(Query)));
+    Container.replaceChildren();
+    if (!Visible.length) {
+        const Empty = document.createElement('div');
+        Empty.className = 'AppEmpty';
+        const Key = Profiles.Apps.length ? 'No apps found' : 'Application list unavailable';
+        Empty.dataset.i18n = Key;
+        Empty.textContent = T(Key);
+        Container.appendChild(Empty);
+    } else {
+        const Fragment = document.createDocumentFragment();
+        for (const App of Visible) {
+            const Row = Template.content.cloneNode(true);
+            const Icon = Row.querySelector('.AppIcon');
+            Icon.querySelector('.AppIconFallback').textContent = (App.Label || App.Package).charAt(0).toUpperCase();
+            const Img = Icon.querySelector('img');
+            if (App.Icon) {
+                Img.src = App.Icon;
+                Img.addEventListener('error', () => Img.remove(), { once: true });
+            } else Img.remove();
+            Row.querySelector('.AppName').textContent = App.Label;
+            Row.querySelector('.AppPackage').textContent = App.Package;
+            Fragment.appendChild(Row);
+        }
+        Container.appendChild(Fragment);
+    }
+    const Count = document.getElementById('AppCount');
+    if (Count) Count.textContent = Profiles.Apps.length ? `${Visible.length} ${T(Visible.length === 1 ? 'app' : 'apps')}` : '';
+}
+
+async function LoadProfiles() {
+    if (Profiles.Loaded) return;
+    Profiles.Loaded = true;
+    try { await LoadApps(); }
+    catch (Err) { Log('Apps', `${Err || 'load failed'}`); }
+    Profiles.Loaded = Profiles.Apps.length > 0;
+    RenderApps();
+}
+
 async function DecodeImage(ImageElement) {
     if (!ImageElement) return;
     try {
@@ -1350,7 +1456,19 @@ async function DecodeImage(ImageElement) {
 function SetupEventListeners() {
     SetupGestureListeners();
 
+    document.addEventListener('input', Event => {
+        if (Event.target.id !== 'AppSearch') return;
+        Profiles.Query = Event.target.value;
+        clearTimeout(AppSearchTimer);
+        AppSearchTimer = setTimeout(RenderApps, 120);
+    });
+
     document.addEventListener('change', Event => {
+        if (Event.target.id === 'ShowSystemApps') {
+            Profiles.ShowSystem = Event.target.checked;
+            RenderApps();
+            return;
+        }
         if (Event.target.id === 'PersistentTweaks') {
             const Input = Event.target, Enabled = Input.checked;
             Input.disabled = true;
