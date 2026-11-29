@@ -886,6 +886,123 @@ textarea {
     margin: 0;
 }
 
+.AppCount {
+    margin-left: auto;
+    font-size: var(--fs-caption);
+    font-weight: 600;
+    color: var(--on-surf-var);
+}
+
+.AppTools {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 6px;
+}
+
+.AppSearch {
+    width: 100%;
+    background: var(--surf-hi);
+    color: var(--on-surf);
+    border: 1px solid var(--out-var);
+    border-radius: 14px;
+    padding: 10px 14px;
+    font: inherit;
+    font-size: var(--fs-body);
+}
+
+.AppSearch::placeholder {
+    color: var(--line);
+}
+
+.AppSearch:focus-visible {
+    outline: 2px solid var(--pri);
+    outline-offset: 1px;
+}
+
+.AppToggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--divider);
+}
+
+.AppToggleLabel {
+    font-size: var(--fs-body);
+    color: var(--on-surf-var);
+}
+
+.AppRow {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 0;
+    border-bottom: 1px solid var(--divider);
+}
+
+.AppRow:last-child {
+    border-bottom: none;
+    padding-bottom: 0;
+}
+
+.AppIcon {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 12px;
+    background: var(--sec-c);
+    color: var(--on-sec-c);
+    flex-shrink: 0;
+    overflow: hidden;
+}
+
+.AppIconFallback {
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.AppIcon img {
+    position: absolute;
+    inset: 0;
+    width: 36px;
+    height: 36px;
+    object-fit: contain;
+}
+
+.AppText {
+    flex: 1;
+    min-width: 0;
+}
+
+.AppName {
+    font-size: var(--fs-body);
+    font-weight: 600;
+    color: var(--on-surf);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.AppPackage {
+    font-size: var(--fs-caption);
+    color: var(--on-surf-var);
+    letter-spacing: 0.1px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.AppEmpty {
+    font-size: var(--fs-body);
+    color: var(--on-surf-var);
+    padding: 14px 0 2px;
+    text-align: center;
+}
+
 .Snack {
     position: fixed;
     bottom: calc(80px + var(--safe-bottom));
