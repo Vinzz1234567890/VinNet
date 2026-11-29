@@ -490,11 +490,29 @@
 
     <template id="AppRowTemplate">
         <div class="AppRow">
-            <div class="AppIcon"><span class="AppIconFallback"></span><img alt="" width="40" height="40" loading="lazy"
-                    decoding="async" draggable="false"></div>
-            <div class="AppText">
-                <div class="AppName"></div>
-                <div class="AppPackage"></div>
+            <button type="button" class="AppTrigger" aria-expanded="false">
+                <div class="AppIcon"><span class="AppIconFallback"></span><img alt="" width="40" height="40"
+                        loading="lazy" decoding="async" draggable="false"></div>
+                <div class="AppText">
+                    <div class="AppName"></div>
+                    <div class="AppPackage"></div>
+                </div>
+                <span class="AppBadge" hidden></span>
+                <svg class="AppChevron" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M7 10l5 5 5-5z" />
+                </svg>
+            </button>
+            <div class="AppPanel" inert aria-hidden="true">
+                <div class="AppPanelInner">
+                    <div class="AppProfileGroup" role="radiogroup">
+                        <button type="button" class="AppProfileOption AppProfileActive" role="radio" aria-checked="true"
+                            data-profile="None">None</button>
+                        <button type="button" class="AppProfileOption" role="radio" aria-checked="false"
+                            data-profile="Gaming" data-i18n="Gaming">Gaming</button>
+                        <button type="button" class="AppProfileOption" role="radio" aria-checked="false"
+                            data-profile="Multitasking" data-i18n="Multitasking">Multitasking</button>
+                    </div>
+                </div>
             </div>
         </div>
     </template>
