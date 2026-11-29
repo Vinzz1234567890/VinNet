@@ -246,6 +246,10 @@ textarea {
     --page-lane: 300%;
 }
 
+.Page:nth-child(5) {
+    --page-lane: 400%;
+}
+
 .Pages.Dragging .Page {
     transition: none !important;
 }
