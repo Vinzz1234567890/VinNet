@@ -1333,7 +1333,7 @@ function RenderRows(ContainerID, Rows) {
     }
 }
 
-const Profiles = { Apps: [], Loaded: false, ShowSystem: true, Query: '' };
+const Profiles = { Apps: [], Loaded: false, Query: '' };
 let AppSearchTimer = 0;
 
 function ParseJSON(Text) {
@@ -1379,16 +1379,20 @@ async function LoadApps() {
         SystemSet = new Set(PackageNames(Out));
     }
 
-    Profiles.Apps = Names.map(Package => {
+    const UserApps = Names.filter(Package => {
+        const Info = Infos.get(Package) || {};
+        return !(Info.isSystem != null ? Boolean(Info.isSystem) : SystemSet.has(Package));
+    });
+
+    Profiles.Apps = UserApps.map(Package => {
         const Info = Infos.get(Package) || {};
         return {
             Package,
             Label: Info.appLabel || Package,
-            System: Info.isSystem != null ? Boolean(Info.isSystem) : SystemSet.has(Package),
             Icon: Bridge ? `ksu://icon/${Package}` : '',
         };
     }).sort((A, B) => A.Label.localeCompare(B.Label, undefined, { sensitivity: 'base' }));
-    Log('Apps', `${Profiles.Apps.length} from ${Bridge ? 'manager' : 'pm'}`, 'Debug');
+    Log('Apps', `${Profiles.Apps.length} user apps of ${Names.length} from ${Bridge ? 'manager' : 'pm'}`, 'Debug');
 }
 
 function RenderApps() {
@@ -1397,8 +1401,7 @@ function RenderApps() {
     if (!Container || !Template) return;
     const Query = Profiles.Query.trim().toLowerCase();
     const Visible = Profiles.Apps.filter(App =>
-        (Profiles.ShowSystem || !App.System) &&
-        (!Query || App.Label.toLowerCase().includes(Query) || App.Package.toLowerCase().includes(Query)));
+        !Query || App.Label.toLowerCase().includes(Query) || App.Package.toLowerCase().includes(Query));
     Container.replaceChildren();
     if (!Visible.length) {
         const Empty = document.createElement('div');
@@ -1412,11 +1415,14 @@ function RenderApps() {
         for (const App of Visible) {
             const Row = Template.content.cloneNode(true);
             const Icon = Row.querySelector('.AppIcon');
-            Icon.querySelector('.AppIconFallback').textContent = (App.Label || App.Package).charAt(0).toUpperCase();
+            const Fallback = Icon.querySelector('.AppIconFallback');
+            Fallback.textContent = (App.Label || App.Package).charAt(0).toUpperCase();
             const Img = Icon.querySelector('img');
             if (App.Icon) {
-                Img.src = App.Icon;
+                Img.addEventListener('load', () => Fallback.remove(), { once: true });
                 Img.addEventListener('error', () => Img.remove(), { once: true });
+                Img.src = App.Icon;
+                if (Img.complete && Img.naturalWidth > 0) Fallback.remove();
             } else Img.remove();
             Row.querySelector('.AppName').textContent = App.Label;
             Row.querySelector('.AppPackage').textContent = App.Package;
@@ -1464,11 +1470,6 @@ function SetupEventListeners() {
     });
 
     document.addEventListener('change', Event => {
-        if (Event.target.id === 'ShowSystemApps') {
-            Profiles.ShowSystem = Event.target.checked;
-            RenderApps();
-            return;
-        }
         if (Event.target.id === 'PersistentTweaks') {
             const Input = Event.target, Enabled = Input.checked;
             Input.disabled = true;
