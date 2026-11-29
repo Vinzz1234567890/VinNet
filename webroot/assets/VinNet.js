@@ -1333,7 +1333,7 @@ function RenderRows(ContainerID, Rows) {
     }
 }
 
-const Profiles = { Apps: [], Loaded: false, Query: '' };
+const Profiles = { Apps: [], Loaded: false, Query: '', Expanded: null, Selected: new Map() };
 let AppSearchTimer = 0;
 
 function ParseJSON(Text) {
@@ -1395,6 +1395,35 @@ async function LoadApps() {
     Log('Apps', `${Profiles.Apps.length} user apps of ${Names.length} from ${Bridge ? 'manager' : 'pm'}`, 'Debug');
 }
 
+function SyncAppProfile(Row, Choice) {
+    const Active = Choice === 'Gaming' || Choice === 'Multitasking' ? Choice : 'None';
+    const Badge = Row.querySelector('.AppBadge');
+    if (Badge) {
+        const Show = Active !== 'None';
+        Badge.hidden = !Show;
+        if (Show) Badge.dataset.i18n = Active;
+        else delete Badge.dataset.i18n;
+        Badge.textContent = Show ? T(Active) : '';
+    }
+    for (const Opt of Row.querySelectorAll('.AppProfileOption')) {
+        if (Opt.dataset.i18n) Opt.textContent = T(Opt.dataset.i18n);
+        const Match = Opt.dataset.profile === Active;
+        Opt.classList.toggle('AppProfileActive', Match);
+        Opt.setAttribute('aria-checked', Match ? 'true' : 'false');
+    }
+}
+
+function SetAppExpanded(Row, Open) {
+    Row.classList.toggle('AppOpen', Open);
+    const Trigger = Row.querySelector('.AppTrigger');
+    const Panel = Row.querySelector('.AppPanel');
+    if (Trigger) Trigger.setAttribute('aria-expanded', Open ? 'true' : 'false');
+    if (Panel) {
+        Panel.inert = !Open;
+        Panel.setAttribute('aria-hidden', Open ? 'false' : 'true');
+    }
+}
+
 function RenderApps() {
     const Container = document.getElementById('AppList');
     const Template = document.getElementById('AppRowTemplate');
@@ -1413,7 +1442,9 @@ function RenderApps() {
     } else {
         const Fragment = document.createDocumentFragment();
         for (const App of Visible) {
-            const Row = Template.content.cloneNode(true);
+            const Clone = Template.content.cloneNode(true);
+            const Row = Clone.querySelector('.AppRow');
+            Row.dataset.package = App.Package;
             const Icon = Row.querySelector('.AppIcon');
             const Fallback = Icon.querySelector('.AppIconFallback');
             Fallback.textContent = (App.Label || App.Package).charAt(0).toUpperCase();
@@ -1426,12 +1457,22 @@ function RenderApps() {
             } else Img.remove();
             Row.querySelector('.AppName').textContent = App.Label;
             Row.querySelector('.AppPackage').textContent = App.Package;
-            Fragment.appendChild(Row);
+            Row.querySelector('.AppProfileGroup')?.setAttribute('aria-label', App.Label);
+            SyncAppProfile(Row, Profiles.Selected.get(App.Package) || 'None');
+            SetAppExpanded(Row, Profiles.Expanded === App.Package);
+            Fragment.appendChild(Clone);
         }
         Container.appendChild(Fragment);
     }
     const Count = document.getElementById('AppCount');
-    if (Count) Count.textContent = Profiles.Apps.length ? `${Visible.length} ${T(Visible.length === 1 ? 'app' : 'apps')}` : '';
+    if (Count) {
+        if (Profiles.Apps.length) {
+            const Unit = document.createElement('span');
+            Unit.dataset.i18n = Visible.length === 1 ? 'application' : 'applications';
+            Unit.textContent = T(Unit.dataset.i18n);
+            Count.replaceChildren(`${Visible.length} `, Unit);
+        } else Count.textContent = '';
+    }
 }
 
 async function LoadProfiles() {
@@ -1515,6 +1556,41 @@ function SetupEventListeners() {
                     const DevMap = SelectDevMaps.get(TweakID) || {};
                     UpdateSelectDisplay(Select, Tweak, DevMap[Target] || '—');
                 }
+            }
+            return;
+        }
+
+        const AppOption = Event.target.closest('.AppProfileOption');
+        if (AppOption) {
+            const Row = AppOption.closest('.AppRow'), Package = Row?.dataset.package, Profile = AppOption.dataset.profile;
+            if (!Package || !Profile) return;
+            if (Profile === 'None') Profiles.Selected.delete(Package);
+            else Profiles.Selected.set(Package, Profile);
+            SyncAppProfile(Row, Profile);
+            return;
+        }
+
+        const AppTrigger = Event.target.closest('.AppTrigger');
+        if (AppTrigger) {
+            const Row = AppTrigger.closest('.AppRow'), Package = Row?.dataset.package;
+            if (!Package) return;
+            const WillOpen = !Row.classList.contains('AppOpen');
+            for (const Open of document.querySelectorAll('#AppList .AppRow.AppOpen')) {
+                if (Open !== Row) SetAppExpanded(Open, false);
+            }
+            SetAppExpanded(Row, WillOpen);
+            Profiles.Expanded = WillOpen ? Package : null;
+            if (WillOpen) {
+                const Nav = document.getElementById('Navigation');
+                const BottomLimit = (Nav ? Nav.getBoundingClientRect().top : innerHeight) - 8;
+                setTimeout(() => {
+                    if (!Row.isConnected || !Row.classList.contains('AppOpen')) return;
+                    const Rect = Row.getBoundingClientRect();
+                    if (Rect.bottom > BottomLimit) {
+                        const Behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+                        Row.closest('.Page')?.scrollBy({ top: Rect.bottom - BottomLimit + 8, behavior: Behavior });
+                    }
+                }, 240);
             }
             return;
         }
