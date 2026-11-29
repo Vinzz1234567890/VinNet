@@ -921,16 +921,143 @@ textarea {
 }
 
 .AppRow {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 9px 0;
     border-bottom: 1px solid var(--divider);
+    border-radius: 18px;
+    margin: 0 -8px;
+    padding: 0 8px;
+    transition: background-color 0.22s var(--ease-smooth), border-color 0.18s var(--ease-smooth);
 }
 
 .AppRow:last-child {
     border-bottom: none;
-    padding-bottom: 0;
+}
+
+.AppRow.AppOpen,
+.AppRow:has(+ .AppRow.AppOpen) {
+    border-bottom-color: transparent;
+}
+
+.AppRow.AppOpen {
+    background: color-mix(in srgb, var(--pri) 6%, var(--surf-hi));
+}
+
+.AppTrigger {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 9px 0;
+    border: 0;
+    border-radius: 14px;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: opacity 0.15s ease;
+}
+
+.AppRow:last-child:not(.AppOpen) .AppTrigger {
+    padding-bottom: 2px;
+}
+
+.AppTrigger:active {
+    opacity: 0.78;
+}
+
+.AppBadge[hidden] {
+    display: none;
+}
+
+.AppBadge {
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--sec-c);
+    color: var(--on-sec-c);
+    font-size: var(--fs-caption);
+    font-weight: 700;
+    letter-spacing: 0.1px;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.AppChevron {
+    width: 18px;
+    height: 18px;
+    fill: var(--on-surf-var);
+    flex-shrink: 0;
+    transition: transform 0.22s var(--ease-smooth), fill 0.2s var(--ease-smooth);
+}
+
+.AppRow.AppOpen .AppChevron {
+    transform: rotate(180deg);
+    fill: var(--pri);
+}
+
+.AppPanel {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition: grid-template-rows 0.24s var(--ease-smooth), opacity 0.18s var(--ease-smooth);
+}
+
+.AppRow.AppOpen .AppPanel {
+    grid-template-rows: 1fr;
+    opacity: 1;
+}
+
+.AppPanelInner {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    min-height: 0;
+}
+
+.AppProfileGroup {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px;
+    margin: 2px 0 10px;
+    border-radius: 14px;
+    background: var(--surf-c);
+    border: 1px solid var(--divider);
+}
+
+.AppProfileOption {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 9px 10px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--on-surf-var);
+    font-size: var(--fs-body);
+    font-weight: 600;
+    text-align: center;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.2s var(--ease-smooth), color 0.2s var(--ease-smooth), transform 0.15s ease, box-shadow 0.2s var(--ease-smooth);
+}
+
+.AppProfileOption:active {
+    transform: scale(0.96);
+}
+
+.AppProfileOption.AppProfileActive {
+    background: var(--pri);
+    color: var(--on-pri);
+    font-weight: 700;
+    box-shadow: 0 2px 8px var(--pri-mix-40);
+}
+
+@media (hover: hover) {
+    .AppRow:not(.AppOpen):hover {
+        background: color-mix(in srgb, var(--surf-hi) 45%, transparent);
+    }
+
+    .AppProfileOption:not(.AppProfileActive):hover {
+        color: var(--on-surf);
+    }
 }
 
 .AppIcon {
@@ -1483,6 +1610,37 @@ textarea {
 [data-theme="MiuiX"] .NavigationBarActive:active svg {
     transform: scale(0.9);
     transition-duration: 0.12s;
+}
+
+[data-theme="MiuiX"] .AppRow {
+    border-radius: 16px;
+}
+
+[data-theme="MiuiX"] .AppRow.AppOpen {
+    background: var(--surf-hi);
+}
+
+[data-theme="MiuiX"] .AppRow.AppOpen .AppChevron {
+    fill: var(--pri-ink);
+}
+
+[data-theme="MiuiX"] .AppBadge {
+    font-weight: 600;
+}
+
+[data-theme="MiuiX"] .AppProfileGroup {
+    border: 0;
+    border-radius: var(--mx-ctl);
+    background: var(--surf-c);
+}
+
+[data-theme="MiuiX"] .AppProfileOption {
+    border-radius: 9px;
+}
+
+[data-theme="MiuiX"] .AppProfileOption.AppProfileActive {
+    font-weight: 600;
+    box-shadow: 0 6px 14px -8px var(--pri-mix-40);
 }
 
 @media (prefers-color-scheme: dark) {
