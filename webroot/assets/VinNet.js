@@ -545,11 +545,11 @@ const Tweaks = {
     "Optimize NetDev": {
         Label: 'Optimize NetDev', Icon: 'OptimizeNetworkDevice', Category: 'Multitasking',
         Description: 'Raises the kernel packet budget so networking keeps up during heavy multitasking.',
-        Type: 'group', Children: ['NetDev Maximum Backlog', 'NetDev Budget + Microseconds'],
+        Type: 'group', Children: ['NetDev Max Backlog', 'NetDev Budget + Budget Usecs'],
         Warn: 'Reset after reboot',
     },
-    "NetDev Maximum Backlog": {
-        Label: 'Maximum Backlog', Parent: 'Optimize NetDev', Type: 'select', Plain: true,
+    "NetDev Max Backlog": {
+        Label: 'Max Backlog', Parent: 'Optimize NetDev', Type: 'select', Plain: true,
         Options: {
             1000: { Label: '1000' },
             2000: { Label: '2000' },
@@ -557,16 +557,16 @@ const Tweaks = {
             8000: { Label: '8000' },
             10000: { Label: '10000' },
         },
-        CheckCommand: `sh ${Service} check 'NetDev Maximum Backlog'`,
+        CheckCommand: `sh ${Service} check 'NetDev Max Backlog'`,
     },
-    "NetDev Budget + Microseconds": {
-        Label: 'Budget + Microseconds', Parent: 'Optimize NetDev', Type: 'select', Plain: true,
+    "NetDev Budget + Budget Usecs": {
+        Label: 'Budget + Budget Usecs', Parent: 'Optimize NetDev', Type: 'select', Plain: true,
         Options: {
             '300+2000': { Label: '300 + 2000' },
             '600+4000': { Label: '600 + 4000' },
             '1200+8000': { Label: '1200 + 8000' },
         },
-        CheckCommand: `sh ${Service} check 'NetDev Budget + Microseconds'`,
+        CheckCommand: `sh ${Service} check 'NetDev Budget + Budget Usecs'`,
     },
     "TCP Slow Start After Idle": {
         Label: 'Disable TCP Slow Start After Idle', Icon: 'TCPSlowStartAfterIdle', Category: 'Multitasking',
