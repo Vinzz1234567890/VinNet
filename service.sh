@@ -464,7 +464,7 @@ RunTweak() {
                 return 1
             fi
             ;;
-        "NetDev Maximum Backlog:"*)
+        "NetDev Max Backlog:"*)
             case "$2" in
                 1000 | 2000 | 4000 | 8000 | 10000) ;;
                 *)
@@ -479,7 +479,7 @@ RunTweak() {
                 return 1
             fi
             ;;
-        "NetDev Budget + Microseconds:"*)
+        "NetDev Budget + Budget Usecs:"*)
             case "$2" in
                 "300+2000" | "600+4000" | "1200+8000") ;;
                 *)
@@ -599,8 +599,8 @@ LiveTweak() {
         "TCP Slow Start After Idle")
             printf '%s\n' "$(sysctl -n net.ipv4.tcp_slow_start_after_idle 2> /dev/null)"
             ;;
-        "NetDev Maximum Backlog") sysctl -n net.core.netdev_max_backlog 2> /dev/null ;;
-        "NetDev Budget + Microseconds")
+        "NetDev Max Backlog") sysctl -n net.core.netdev_max_backlog 2> /dev/null ;;
+        "NetDev Budget + Budget Usecs")
             printf '%s+%s\n' "$(sysctl -n net.core.netdev_budget 2> /dev/null)" "$(sysctl -n net.core.netdev_budget_usecs 2> /dev/null)"
             ;;
         *) return 1 ;;
@@ -612,7 +612,7 @@ TweakState() {
         "IP Reach Disconnect") case "$2" in *false*) printf 'ON\n' ;; *) printf 'OFF\n' ;; esac ;;
         "Wi-Fi Force Low Latency Mode") case "$2" in 2 | 3) printf 'ON\n' ;; *) printf 'OFF\n' ;; esac ;;
         "TCP Slow Start After Idle") case "$2" in 0) printf 'ON\n' ;; *) printf 'OFF\n' ;; esac ;;
-        "NetDev Maximum Backlog" | "NetDev Budget + Microseconds") printf '%s\n' "$2" ;;
+        "NetDev Max Backlog" | "NetDev Budget + Budget Usecs") printf '%s\n' "$2" ;;
         *) return 1 ;;
     esac
 }
@@ -624,7 +624,7 @@ CheckTweak() {
         return
     }
     case "$ID" in
-        "NetDev Maximum Backlog" | "NetDev Budget + Microseconds")
+        "NetDev Max Backlog" | "NetDev Budget + Budget Usecs")
             Output=$(LiveTweak "$ID") || return
             [ -n "$Output" ] || return 0
             Desired=$(ReadTweak "$ID")
@@ -713,7 +713,7 @@ RestoreTweaks() {
         esac
     done
 
-    for Key in "NetDev Maximum Backlog" "NetDev Budget + Microseconds"; do
+    for Key in "NetDev Max Backlog" "NetDev Budget + Budget Usecs"; do
         Value=$(ReadTweak "$Key")
         [ -z "$Value" ] || RunTweak "$Key" "$Value" || Log RestoreFail "$Key : $Value | boot restore failed"
     done
