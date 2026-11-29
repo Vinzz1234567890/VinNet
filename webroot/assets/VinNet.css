@@ -920,20 +920,6 @@ textarea {
     outline-offset: 1px;
 }
 
-.AppToggle {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    padding-bottom: 10px;
-    border-bottom: 1px solid var(--divider);
-}
-
-.AppToggleLabel {
-    font-size: var(--fs-body);
-    color: var(--on-surf-var);
-}
-
 .AppRow {
     display: flex;
     align-items: center;
@@ -951,25 +937,28 @@ textarea {
     position: relative;
     display: grid;
     place-items: center;
-    width: 36px;
-    height: 36px;
-    border-radius: 12px;
-    background: var(--sec-c);
-    color: var(--on-sec-c);
+    width: 40px;
+    height: 40px;
     flex-shrink: 0;
-    overflow: hidden;
 }
 
 .AppIconFallback {
-    font-size: 15px;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: var(--sec-c);
+    color: var(--on-sec-c);
+    font-size: 16px;
     font-weight: 700;
+    display: grid;
+    place-items: center;
 }
 
 .AppIcon img {
     position: absolute;
     inset: 0;
-    width: 36px;
-    height: 36px;
+    width: 100%;
+    height: 100%;
     object-fit: contain;
 }
 
