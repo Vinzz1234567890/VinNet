@@ -171,6 +171,7 @@ async function ExecFields(Entries) {
 const Page = {
     Dashboard: { Title: 'VinNet', Description: 'Simple Implementation of Network Optimization' },
     Tweaks: { Title: 'Tweaks', Description: 'Apply Network Optimization Tweaks' },
+    Profiles: { Title: 'Profiles', Description: 'Manage Application Profiles' },
     Settings: { Title: 'Settings', Description: 'Configure Module Behavior' },
     Info: { Title: 'Info', Description: 'Details about Module' },
 };
