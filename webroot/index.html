@@ -76,7 +76,33 @@
 
             <div class="Page" id="PageTweaks"></div>
 
-            <div class="Page" id="PageProfiles"></div>
+            <div class="Page" id="PageProfiles">
+                <div class="Card">
+                    <div class="CardLabel">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <use href="#Applications"></use>
+                        </svg>
+                        <span data-i18n="Applications">Applications</span>
+                        <span class="AppCount" id="AppCount"></span>
+                    </div>
+                    <div class="AppTools">
+                        <input type="search" id="AppSearch" class="AppSearch" autocomplete="off" spellcheck="false"
+                            placeholder="Search apps" data-i18n-placeholder="Search apps" aria-label="Search apps"
+                            data-i18n-aria="Search apps">
+                        <div class="AppToggle">
+                            <span class="AppToggleLabel" data-i18n="Show system applications">Show system applications</span>
+                            <label class="Switch">
+                                <input type="checkbox" id="ShowSystemApps" checked aria-label="Show system applications"
+                                    data-i18n-aria="Show system applications">
+                                <div class="SwitchTrack">
+                                    <div class="SwitchThumb"></div>
+                                </div>
+                            </label>
+                        </div>
+                    </div>
+                    <div id="AppList"></div>
+                </div>
+            </div>
 
             <div class="Page" id="PageSettings">
                 <div class="Card">
@@ -371,6 +397,10 @@
             <path
                 d="M15 9H9v6h6V9zm-2 4h-2v-2h2v2zm8-2V9h-2V7c0-1.1-.9-2-2-2h-2V3h-2v2h-2V3H9v2H7c-1.1 0-2 .9-2 2v2H3v2h2v2H3v2h2v2c0 1.1.9 2 2 2h2v2h2v-2h2v2h2v-2h2c1.1 0 2-.9 2-2v-2h2v-2h-2v-2h2zm-4 6H7V7h10v10z" />
         </symbol>
+        <symbol id="Applications" viewBox="0 0 24 24">
+            <path
+                d="M4 8h4V4H4v4zm6 12h4v-4h-4v4zm-6 0h4v-4H4v4zm0-6h4v-4H4v4zm6 0h4v-4h-4v4zm6-10v4h4V4h-4zm-6 4h4V4h-4v4zm6 6h4v-4h-4v4zm0 6h4v-4h-4v4z" />
+        </symbol>
         <symbol id="Persistent" viewBox="0 0 24 24">
             <path d="M12 4V1L7 6l5 5V7c3.31 0 6 2.69 6 6a6 6 0 1 1-12 0H4a8 8 0 1 0 16 0c0-4.42-3.58-8-8-8z" />
         </symbol>
@@ -465,6 +495,17 @@
         <div class="IndexRow">
             <span class="IndexRowlabel"></span>
             <span class="IndexRowValue">—</span>
+        </div>
+    </template>
+
+    <template id="AppRowTemplate">
+        <div class="AppRow">
+            <div class="AppIcon"><span class="AppIconFallback"></span><img alt="" width="36" height="36" loading="lazy"
+                    decoding="async" draggable="false"></div>
+            <div class="AppText">
+                <div class="AppName"></div>
+                <div class="AppPackage"></div>
+            </div>
         </div>
     </template>
 
