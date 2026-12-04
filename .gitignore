@@ -1,4 +1,5 @@
 /Target/
 /Build/
-/Scripts/
-/.workbuddy-ai/
+Thumbs.db
+.DS_Store
+*.log
