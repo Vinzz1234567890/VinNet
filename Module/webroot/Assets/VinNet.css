@@ -910,13 +910,20 @@ textarea {
     font-size: var(--fs-caption);
     font-weight: 600;
     color: var(--on-surf-var);
+    font-variant-numeric: tabular-nums;
 }
 
 .AppTools {
     display: flex;
     flex-direction: column;
     gap: 10px;
-    margin-bottom: 6px;
+    margin-bottom: 8px;
+}
+
+.AppSearchWrap {
+    position: relative;
+    display: flex;
+    align-items: center;
 }
 
 .AppSearch {
@@ -925,9 +932,13 @@ textarea {
     color: var(--on-surf);
     border: 1px solid var(--out-var);
     border-radius: 14px;
-    padding: 10px 14px;
+    padding: 10px 38px 10px 14px;
     font: inherit;
     font-size: var(--fs-body);
+}
+
+.AppSearch::-webkit-search-cancel-button {
+    -webkit-appearance: none;
 }
 
 .AppSearch::placeholder {
@@ -939,12 +950,51 @@ textarea {
     outline-offset: 1px;
 }
 
+.AppSearchClear[hidden] {
+    display: none;
+}
+
+.AppSearchClear {
+    position: absolute;
+    right: 8px;
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--on-surf-var);
+    cursor: pointer;
+    transition: background-color 0.15s var(--ease-smooth), transform 0.15s ease;
+}
+
+.AppSearchClear:active {
+    background: var(--pri-mix-14);
+    transform: scale(0.9);
+}
+
+.AppSearchClear svg {
+    width: 16px;
+    height: 16px;
+    fill: currentColor;
+}
+
+#AppFilters {
+    padding: 0;
+}
+
 .AppRow {
     border-bottom: 1px solid var(--divider);
     border-radius: 18px;
     margin: 0 -8px;
     padding: 0 8px;
     transition: background-color 0.22s var(--ease-smooth), border-color 0.18s var(--ease-smooth);
+}
+
+.AppRow:not(.AppOpen) {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 59px;
 }
 
 .AppRow:last-child {
@@ -1643,6 +1693,11 @@ textarea {
 [data-theme="MiuiX"] .NavigationBarActive:active svg {
     transform: scale(0.9);
     transition-duration: 0.12s;
+}
+
+[data-theme="MiuiX"] .AppSearch {
+    border: 0;
+    border-radius: var(--mx-ctl);
 }
 
 [data-theme="MiuiX"] .AppRow {
