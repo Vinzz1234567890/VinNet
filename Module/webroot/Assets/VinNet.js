@@ -139,7 +139,7 @@ const LossColor = JitterColor;
 
 const Languages = {
     English: { Label: 'English', File: null, Html: 'en', Codes: ['en'] },
-    Indonesian: { Label: 'Indonesian', File: 'Languages/Indonesian.js?v=2', Html: 'id', Codes: ['id', 'in'] },
+    Indonesian: { Label: 'Indonesian', File: 'Languages/Indonesian.js', Html: 'id', Codes: ['id', 'in'] },
 };
 const LanguageNames = Object.keys(Languages);
 const LanguageLabel = Name => (Languages[Name] && Languages[Name].Label) || Name;
@@ -206,7 +206,10 @@ async function ExecFields(Entries) {
         catch (Err) { Log(`Exec:${ID}`, `${CMD} | ${Err || 'failed'}`); return [ID, '—']; }
     }));
     requestAnimationFrame(() => {
-        for (const [ID, Text] of Results) document.getElementById(ID).textContent = Text;
+        for (const [ID, Text] of Results) {
+            const Element = document.getElementById(ID);
+            if (Element) Element.textContent = Text;
+        }
     });
 }
 
@@ -440,8 +443,12 @@ const Vendor = [
     ['Vendor', 'Vendor', '[ "$(resetprop ro.product.device)" = "fog" ] && { grep -q "VinNet" /vendor/etc/wifi/WCNSS_qcom_cfg.ini 2>/dev/null && echo Mounted || echo Unmounted; } || echo "Unsupported"'],
 ];
 
-async function LoadEnvironment() {
-    RenderEnvironment(await FetchData());
+async function LoadInfo() {
+    const Data = await FetchData();
+    requestAnimationFrame(() => {
+        RenderEnvironment(Data);
+        RenderMetadata(Data);
+    });
     await ExecFields(Vendor);
 }
 
@@ -523,7 +530,6 @@ function FetchMonitor() {
 async function SampleMonitor() {
     exec(`touch ${Core}/Daemon.pid`, true).catch(Err => Log('ProcessID', `touch | ${Err || 'failed'}`));
     const Cached = await FetchData(true);
-    RenderEnvironment(Cached);
     const Age = Cached && Cached.Timestamp ? Date.now() / 1000 - Cached.Timestamp : null;
     const Fresh = Age != null && Age >= 0 && Age <= 30;
     if (Cached && Cached.Latency != null && Fresh) {
@@ -1062,14 +1068,19 @@ async function MeasureUplink() {
     return Mbps;
 }
 
-function UpdateLogLevelDisplay(Level) {
-    const Select = document.getElementById('SettingLogLevel');
-    Select.dataset.current = Level;
-    Select.querySelector('.TweakSelectValue').textContent = Level;
+function UpdateSettingSelect(ID, Value, Label = Value) {
+    const Select = document.getElementById(ID);
+    if (!Select) return;
+    Select.dataset.current = Value;
+    Select.querySelector('.TweakSelectValue').textContent = Label;
     for (const Item of Select.querySelectorAll('.TweakSelectItem')) {
-        Item.classList.toggle('TweakSelectCurrent', Item.dataset.value === Level);
+        Item.classList.toggle('TweakSelectCurrent', Item.dataset.value === Value);
     }
     SyncSelectMenu(Select);
+}
+
+function UpdateLogLevelDisplay(Level) {
+    UpdateSettingSelect('SettingLogLevel', Level);
 }
 
 async function ApplyLogLevel(Level) {
@@ -1091,21 +1102,19 @@ async function ApplyLogLevel(Level) {
 }
 
 function UpdateLogBufferDisplay(Size) {
-    const Select = document.getElementById('SettingLogBuffer');
-    Select.dataset.current = Size;
-    Select.querySelector('.TweakSelectValue').textContent = Size;
-    for (const Item of Select.querySelectorAll('.TweakSelectItem')) {
-        Item.classList.toggle('TweakSelectCurrent', Item.dataset.value === Size);
-    }
-    SyncSelectMenu(Select);
+    UpdateSettingSelect('SettingLogBuffer', Size);
+}
+
+function SetSelectDisabled(Select, Disabled) {
+    if (!Select) return;
+    Select.classList.toggle('TweakSelectDisabled', Disabled);
+    Select.querySelector('.TweakSelectField').disabled = Disabled;
 }
 
 function SyncLogBufferState() {
-    const Select = document.getElementById('SettingLogBuffer');
     const Btn = document.getElementById('BtnExportLog');
     const Off = LogLevel === 'Off';
-    Select.classList.toggle('TweakSelectDisabled', Off);
-    Select.querySelector('.TweakSelectField').disabled = Off;
+    SetSelectDisabled(document.getElementById('SettingLogBuffer'), Off);
     if (Btn) {
         Btn.classList.toggle('TweakSelectDisabled', Off);
         Btn.disabled = Off;
@@ -1124,13 +1133,7 @@ function ApplyTheme(Name) {
 }
 
 function UpdateThemeDisplay(Name) {
-    const Select = document.getElementById('SettingTheme');
-    Select.dataset.current = Name;
-    Select.querySelector('.TweakSelectValue').textContent = Name;
-    for (const Item of Select.querySelectorAll('.TweakSelectItem')) {
-        Item.classList.toggle('TweakSelectCurrent', Item.dataset.value === Name);
-    }
-    SyncSelectMenu(Select);
+    UpdateSettingSelect('SettingTheme', Name);
 }
 
 async function ApplyThemeSetting(Name) {
@@ -1153,14 +1156,7 @@ async function ApplyThemeSetting(Name) {
 }
 
 function UpdateLanguageDisplay(Name) {
-    const Select = document.getElementById('SettingLanguage');
-    if (!Select) return;
-    Select.dataset.current = Name;
-    Select.querySelector('.TweakSelectValue').textContent = LanguageLabel(Name);
-    for (const Item of Select.querySelectorAll('.TweakSelectItem')) {
-        Item.classList.toggle('TweakSelectCurrent', Item.dataset.value === Name);
-    }
-    SyncSelectMenu(Select);
+    UpdateSettingSelect('SettingLanguage', Name, LanguageLabel(Name));
 }
 
 function RenderLanguageOptions() {
@@ -1282,26 +1278,14 @@ async function LoadTheme() {
 }
 
 async function LoadSettings() {
-    const LogSelect = document.getElementById('SettingLogLevel');
     const ExportBtn = document.getElementById('BtnExportLog');
     if (typeof window.ksu?.exec !== 'function') {
-        LogSelect.classList.add('TweakSelectDisabled');
-        LogSelect.querySelector('.TweakSelectField').disabled = true;
-        const BufferSelect = document.getElementById('SettingLogBuffer');
-        BufferSelect.classList.add('TweakSelectDisabled');
-        BufferSelect.querySelector('.TweakSelectField').disabled = true;
-        const ThemeSelect = document.getElementById('SettingTheme');
-        if (ThemeSelect) {
-            ThemeSelect.classList.add('TweakSelectDisabled');
-            ThemeSelect.querySelector('.TweakSelectField').disabled = true;
-            ThemeSelect.querySelector('.TweakSelectValue').textContent = '—';
-        }
-        const LanguageSelect = document.getElementById('SettingLanguage');
-        if (LanguageSelect) {
-            LanguageSelect.classList.add('TweakSelectDisabled');
-            LanguageSelect.dataset.current = '—';
-            LanguageSelect.querySelector('.TweakSelectField').disabled = true;
-            LanguageSelect.querySelector('.TweakSelectValue').textContent = '—';
+        for (const ID of ['SettingLogLevel', 'SettingLogBuffer', 'SettingTheme', 'SettingLanguage']) {
+            const Select = document.getElementById(ID);
+            if (!Select) continue;
+            SetSelectDisabled(Select, true);
+            Select.dataset.current = '—';
+            Select.querySelector('.TweakSelectValue').textContent = '—';
         }
         if (ExportBtn) {
             ExportBtn.classList.add('TweakSelectDisabled');
@@ -1346,20 +1330,16 @@ const Metadata = [
     ['MetadataAuthor', 'Author'], ['MetadataDescription', 'Description'],
 ];
 
-async function LoadMetadata() {
-    const Cached = await FetchData();
-    requestAnimationFrame(() => {
-        for (const [ID, Key] of Metadata) {
-            const Element = document.getElementById(ID);
-            if (Element) Element.textContent = (Cached && Cached[Key]) || '—';
-        }
-        const VersionElement = document.getElementById('MetadataVersion');
-        if (VersionElement) {
-            VersionElement.textContent = Cached && Cached.Version
-                ? (Cached.VersionCode ? `${Cached.Version} (${Cached.VersionCode})` : Cached.Version)
-                : '—';
-        }
-    });
+function RenderMetadata(Data) {
+    for (const [ID, Key] of Metadata) {
+        const Element = document.getElementById(ID);
+        if (Element) Element.textContent = (Data && Data[Key]) || '—';
+    }
+    const VersionElement = document.getElementById('MetadataVersion');
+    if (!VersionElement) return;
+    VersionElement.textContent = Data && Data.Version
+        ? (Data.VersionCode ? `${Data.Version} (${Data.VersionCode})` : Data.Version)
+        : '—';
 }
 
 const Links = [
@@ -1371,6 +1351,7 @@ const Links = [
 function RenderLinks() {
     const Container = document.getElementById('LinkRows');
     const Template = document.getElementById('LinkRowTemplate');
+    if (!Container || !Template) return;
     Container.replaceChildren();
     for (const Link of Links) {
         const Row = Template.content.cloneNode(true);
@@ -1401,8 +1382,11 @@ function RenderRows(ContainerID, Rows) {
     }
 }
 
-const Profiles = { Apps: [], LoadedAt: 0, Loading: null, Query: '', Expanded: null, Selected: new Map(), Tokens: new Map() };
-const ProfileQueue = new Map();
+const Profiles = {
+    Apps: [], LoadedAt: 0, Loading: null, Query: '', Filter: 'user',
+    Expanded: null, Dirty: false, Selected: new Map(), Committed: new Map(), Tokens: new Map(),
+};
+let ProfileQueue = Promise.resolve();
 const AppCacheMs = 60000;
 let AppSearchTimer = 0;
 let AppRenderToken = 0;
@@ -1433,11 +1417,15 @@ async function LoadApps() {
     }
     const Bridge = Array.isArray(Names) && Names.length > 0;
     if (!Bridge) {
+        if (typeof K.exec !== 'function') {
+            Profiles.Apps = [];
+            return;
+        }
         const Out = await exec('pm list packages').catch(Err => { Log('Apps', `pm list | ${Err || 'failed'}`); return ''; });
         Names = PackageNames(Out);
     }
     Names = [...new Set(Names || [])];
-    if (!Names.length) { Log('Apps', 'no packages reported', 'Debug'); return; }
+    if (!Names.length) { Profiles.Apps = []; Log('Apps', 'no packages reported', 'Debug'); return; }
 
     const Infos = new Map();
     if (typeof K.getPackagesInfo === 'function') {
@@ -1448,11 +1436,27 @@ async function LoadApps() {
         } catch (Err) { Log('Apps', `getPackagesInfo | ${Err || 'failed'}`); }
     }
 
+    let SystemSet = null;
+    if (typeof K.listPackages === 'function') {
+        try {
+            const Sys = ParseJSON(K.listPackages('system'));
+            if (Array.isArray(Sys) && (Sys.length > 0 || Names.every(Pkg => Infos.get(Pkg)?.isSystem != null))) {
+                SystemSet = new Set(Sys);
+            }
+        } catch (e) { }
+    }
+    if (!SystemSet && Names.some(Pkg => Infos.get(Pkg)?.isSystem == null)) {
+        const Out = await exec('pm list packages -s').catch(() => '');
+        SystemSet = new Set(PackageNames(Out));
+    }
+
     Profiles.Apps = Names.map(Package => {
         const Info = Infos.get(Package) || {};
+        const System = Info.isSystem != null ? Boolean(Info.isSystem) : (SystemSet ? SystemSet.has(Package) : false);
         return {
             Package,
             Label: Info.appLabel || Package,
+            System,
             Icon: Bridge ? `ksu://icon/${Package}` : '',
         };
     }).sort((A, B) => A.Label.localeCompare(B.Label, undefined, { sensitivity: 'base' }));
@@ -1478,53 +1482,66 @@ function SyncAppProfile(Row, Choice) {
     }
 }
 
+function AppRowFor(Package) {
+    return document.querySelector(`#AppList .AppRow[data-package="${Package}"]`);
+}
+
 function SyncProfileRows(Package, Choice) {
-    for (const Row of document.querySelectorAll('#AppList .AppRow')) {
-        if (Row.dataset.package === Package) SyncAppProfile(Row, Choice);
-    }
+    const Row = AppRowFor(Package);
+    if (Row) SyncAppProfile(Row, Choice);
 }
 
 function SetProfileBusy(Package, Busy) {
-    for (const Row of document.querySelectorAll('#AppList .AppRow')) {
-        if (Row.dataset.package !== Package) continue;
-        const Group = Row.querySelector('.AppProfileGroup');
-        if (!Group) continue;
-        Group.toggleAttribute('data-saving', Busy);
-        Group.setAttribute('aria-busy', Busy ? 'true' : 'false');
-    }
+    const Group = AppRowFor(Package)?.querySelector('.AppProfileGroup');
+    if (!Group) return;
+    Group.toggleAttribute('data-saving', Busy);
+    Group.setAttribute('aria-busy', Busy ? 'true' : 'false');
+}
+
+function AppLabelFor(Package) {
+    return Profiles.Apps.find(App => App.Package === Package)?.Label || Package;
+}
+
+function AppHasProfile(Package) {
+    const Value = Profiles.Selected.get(Package);
+    return Value === 'Gaming' || Value === 'Multitasking';
 }
 
 function CommitProfile(Package, Profile) {
-    const Previous = Profiles.Selected.get(Package) || 'None';
-    if (Previous === Profile) return;
+    const Active = Profiles.Selected.get(Package) || 'None';
+    if (Active === Profile) return;
+    if ((Active === 'None') !== (Profile === 'None')) Profiles.Dirty = true;
     if (Profile === 'None') Profiles.Selected.delete(Package);
     else Profiles.Selected.set(Package, Profile);
+    Profiles.Dirty = true;
     SyncProfileRows(Package, Profile);
+    Toast(`${AppLabelFor(Package)} > ${Profile === 'None' ? 'None' : T(Profile)}`);
 
     const Token = (Profiles.Tokens.get(Package) || 0) + 1;
     Profiles.Tokens.set(Package, Token);
     SetProfileBusy(Package, true);
 
-    let Run;
-    Run = (ProfileQueue.get(Package) || Promise.resolve()).then(async () => {
+    ProfileQueue = ProfileQueue.then(async () => {
+        if (typeof window.ksu?.exec !== 'function') throw new Error('root bridge unavailable');
         const Out = await exec(`sh ${Service} profile set '${Package}' '${Profile}'`);
-        if (Out && Out !== 'OK') throw new Error(Out);
+        if (Out !== 'OK') throw new Error(Out || 'save failed');
+        if (Profile === 'None') Profiles.Committed.delete(Package);
+        else Profiles.Committed.set(Package, Profile);
         Log('Profiles', `${Package} > ${Profile}`, 'Debug');
     }).catch(Err => {
         Log('Profiles', `${Package} > ${Profile} | ${Err || 'save failed'}`);
         if (Profiles.Tokens.get(Package) !== Token) return;
-        if (Previous === 'None') Profiles.Selected.delete(Package);
-        else Profiles.Selected.set(Package, Previous);
-        SyncProfileRows(Package, Previous);
+        const Fallback = Profiles.Committed.get(Package) || 'None';
+        if (Fallback === 'None') Profiles.Selected.delete(Package);
+        else Profiles.Selected.set(Package, Fallback);
+        SyncProfileRows(Package, Fallback);
         Toast(T('Unable to save setting'));
     }).finally(() => {
-        if (ProfileQueue.get(Package) === Run) ProfileQueue.delete(Package);
         if (Profiles.Tokens.get(Package) === Token) {
             Profiles.Tokens.delete(Package);
             SetProfileBusy(Package, false);
         }
     });
-    ProfileQueue.set(Package, Run);
 }
 
 function SetAppExpanded(Row, Open) {
@@ -1539,7 +1556,7 @@ function SetAppExpanded(Row, Open) {
 }
 
 const AppSearchLimit = 30;
-const AppRenderChunk = 100;
+const AppRenderChunk = 30;
 
 function RenderApps() {
     const Container = document.getElementById('AppList');
@@ -1547,8 +1564,18 @@ function RenderApps() {
     if (!Container || !Template) return;
     const Token = ++AppRenderToken;
     const Query = Profiles.Query.trim().toLowerCase();
-    const Matches = Profiles.Apps.filter(App =>
-        !Query || App.Label.toLowerCase().includes(Query) || App.Package.toLowerCase().includes(Query));
+    const ShowSystem = Profiles.Filter === 'system';
+
+    const ClearBtn = document.getElementById('AppSearchClear');
+    if (ClearBtn) ClearBtn.hidden = !Profiles.Query.length;
+
+    const Matches = Profiles.Apps
+        .filter(App => App.System === ShowSystem && (!Query || App.Label.toLowerCase().includes(Query) || App.Package.toLowerCase().includes(Query)))
+        .sort((A, B) => {
+            const APrio = AppHasProfile(A.Package) ? 0 : 1;
+            const BPrio = AppHasProfile(B.Package) ? 0 : 1;
+            return APrio !== BPrio ? APrio - BPrio : A.Label.localeCompare(B.Label, undefined, { sensitivity: 'base' });
+        });
     const Searching = Query.length > 0;
     const Visible = Searching ? Matches.slice(0, AppSearchLimit) : Matches;
     const Truncated = Searching && Matches.length > Visible.length;
@@ -1605,7 +1632,10 @@ function RenderApps() {
         Container.appendChild(Fragment);
         if (Index < Visible.length) {
             requestAnimationFrame(AppendChunk);
-        } else if (Truncated) {
+            return;
+        }
+        Profiles.Dirty = false;
+        if (Truncated) {
             const More = document.createElement('div');
             More.className = 'AppEmpty';
             More.dataset.i18n = 'Refine the search to see more';
@@ -1652,8 +1682,12 @@ async function LoadBootState() {
                 LiveStateCache.set(Key.slice('LIVE:'.length), Value);
             }
         }
-        Profiles.Selected.clear();
-        for (const [Package, Value] of ProfileState) Profiles.Selected.set(Package, Value);
+        Profiles.Committed.clear();
+        for (const [Package, Value] of ProfileState) Profiles.Committed.set(Package, Value);
+        if (!Profiles.Tokens.size) {
+            Profiles.Selected.clear();
+            for (const [Package, Value] of ProfileState) Profiles.Selected.set(Package, Value);
+        }
         Preferences.clear();
         for (const [ID, Value] of PreferenceState) Preferences.set(ID, Value);
         if (QdiscLines.length) LiveStateCache.set('QDISC', QdiscLines.join('\n'));
@@ -1667,7 +1701,10 @@ async function LoadBootState() {
 
 async function LoadProfiles(Force = false) {
     if (Profiles.Loading) return Profiles.Loading;
-    if (!Force && Profiles.LoadedAt && performance.now() - Profiles.LoadedAt < AppCacheMs) return;
+    if (!Force && Profiles.LoadedAt && performance.now() - Profiles.LoadedAt < AppCacheMs) {
+        if (Profiles.Dirty) RenderApps();
+        return;
+    }
     Profiles.Loading = (async () => {
         try { await LoadApps(); }
         catch (Err) { Log('Apps', `${Err || 'load failed'}`); }
@@ -1700,6 +1737,8 @@ function SetupEventListeners() {
     document.addEventListener('input', Event => {
         if (Event.target.id !== 'AppSearch') return;
         Profiles.Query = Event.target.value;
+        const ClearBtn = document.getElementById('AppSearchClear');
+        if (ClearBtn) ClearBtn.hidden = !Profiles.Query.length;
         clearTimeout(AppSearchTimer);
         AppSearchTimer = setTimeout(RenderApps, 120);
     });
@@ -1711,6 +1750,29 @@ function SetupEventListeners() {
     });
 
     document.addEventListener('keydown', Event => {
+        const MenuItem = Event.target?.closest?.('.TweakSelectItem');
+        if (MenuItem) {
+            const Select = MenuItem.closest('.TweakSelect');
+            if (Event.key === 'Escape') {
+                Event.preventDefault();
+                CloseSelectMenus();
+                Select.querySelector('.TweakSelectField').focus();
+                return;
+            }
+            const Items = Array.from(Select.querySelectorAll('.TweakSelectItem')).filter(Item => !Item.hidden);
+            if (!Items.length) return;
+            const Index = Items.indexOf(MenuItem);
+            let Next = null;
+            if (Event.key === 'ArrowDown' || Event.key === 'ArrowRight') Next = Items[(Index + 1) % Items.length];
+            else if (Event.key === 'ArrowUp' || Event.key === 'ArrowLeft') Next = Items[(Index - 1 + Items.length) % Items.length];
+            else if (Event.key === 'Home') Next = Items[0];
+            else if (Event.key === 'End') Next = Items[Items.length - 1];
+            if (!Next || Next === MenuItem) return;
+            Event.preventDefault();
+            Next.focus();
+            return;
+        }
+
         const Option = Event.target?.closest?.('.AppProfileGroup .AppProfileOption');
         if (!Option) return;
         const Options = Array.from(Option.closest('.AppProfileGroup').querySelectorAll('.AppProfileOption'));
@@ -1740,11 +1802,32 @@ function SetupEventListeners() {
             return;
         }
 
+        const ClearBtn = Event.target.closest('#AppSearchClear');
+        if (ClearBtn) {
+            const Search = document.getElementById('AppSearch');
+            Profiles.Query = '';
+            if (Search) { Search.value = ''; Search.focus(); }
+            clearTimeout(AppSearchTimer);
+            RenderApps();
+            return;
+        }
+
         const Chip = Event.target.closest('.TweakChip');
         if (Chip) {
-            const ChipsContainer = Chip.closest('.TweakChips'), Card = Chip.closest('.Card');
-            if (!ChipsContainer || !Card) return;
+            const ChipsContainer = Chip.closest('.TweakChips');
+            if (!ChipsContainer) return;
             for (const C of ChipsContainer.querySelectorAll('.TweakChip')) C.classList.toggle('TweakChipActive', C === Chip);
+            if (Chip.dataset.appFilter) {
+                for (const C of ChipsContainer.querySelectorAll('.TweakChip')) C.setAttribute('aria-selected', C === Chip ? 'true' : 'false');
+                if (Profiles.Filter !== Chip.dataset.appFilter) {
+                    Profiles.Filter = Chip.dataset.appFilter;
+                    Profiles.Expanded = null;
+                    RenderApps();
+                }
+                return;
+            }
+            const Card = Chip.closest('.Card');
+            if (!Card) return;
             const Target = Chip.dataset.target, Select = Card.querySelector('.TweakSelect');
             if (Select) {
                 Select.dataset.target = Target;
@@ -1797,6 +1880,11 @@ function SetupEventListeners() {
             if (WillOpen && SyncSelectMenu(Select)) {
                 Select.classList.add('TweakSelectOpen');
                 const Menu = Select.querySelector('.TweakSelectMenu');
+                Menu.setAttribute('role', 'listbox');
+                for (const Option of Menu.querySelectorAll('.TweakSelectItem')) {
+                    Option.setAttribute('role', 'option');
+                    Option.setAttribute('aria-selected', Option.dataset.value === Select.dataset.current ? 'true' : 'false');
+                }
                 Menu.hidden = false;
                 Field.setAttribute('aria-expanded', 'true');
                 const FieldRect = Field.getBoundingClientRect();
@@ -1855,7 +1943,12 @@ function SetupEventListeners() {
     });
 
     document.addEventListener('visibilitychange', () => {
-        if (document.hidden) { StopLiveTicker(); FlushLog(); } else { StartLiveTicker(); LiveTick(); }
+        if (document.hidden) { StopLiveTicker(); FlushLog(); }
+        else {
+            StartLiveTicker();
+            LiveTick();
+            if (CurrentPageID === 'Profiles') LoadProfiles().catch(Err => Log('Apps', `refresh | ${Err || 'failed'}`));
+        }
     });
 }
 
@@ -1893,8 +1986,7 @@ async function Load() {
     await LoadLanguage();
     const Results = await Promise.allSettled([
         LoadTheme(),
-        LoadEnvironment(),
-        LoadMetadata(),
+        LoadInfo(),
         EnsureDaemon().finally(RefreshProcessID),
         RenderLinks(),
         RenderTweaks(),
