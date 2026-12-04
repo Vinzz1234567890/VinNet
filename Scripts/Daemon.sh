@@ -1,0 +1,20 @@
+#!/bin/sh
+set -e
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+ABI=${TARGET_ABI:-arm64-v8a}
+
+case "$ABI" in
+    arm64-v8a)   TRIPLE=aarch64-linux-android ;;
+    armeabi-v7a) TRIPLE=armv7-linux-androideabi ;;
+    *) echo "! Unsupported ABI: $ABI"; exit 1 ;;
+esac
+
+command -v cargo > /dev/null 2>&1 || { echo "! cargo not found; install rustup first"; exit 1; }
+cargo ndk --version > /dev/null 2>&1 || { echo "! cargo-ndk not found; run: cargo binstall cargo-ndk"; exit 1; }
+
+cd "$ROOT"
+cargo ndk -t "$ABI" build --release
+mkdir -p "Module/Binaries/$ABI"
+cp "Target/$TRIPLE/release/VinNet" "Module/Binaries/$ABI/VinNet"
+echo "Built Module/Binaries/$ABI/VinNet"
