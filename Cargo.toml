@@ -1,0 +1,16 @@
+[package]
+name = "VinNet"
+version = "1.2.8-Griad"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "VinNet"
+path = "Source/VinNet.rs"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
