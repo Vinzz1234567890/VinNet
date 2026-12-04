@@ -1,0 +1,1699 @@
+@font-face {
+    font-family: 'Google Sans Flex';
+    src: url('GoogleSansFlex.woff2') format('woff2');
+    font-weight: 100 900;
+    font-display: swap;
+}
+
+:root {
+    --safe-top: var(--window-inset-top, env(safe-area-inset-top, 0px));
+    --safe-bottom: var(--window-inset-bottom, env(safe-area-inset-bottom, 0px));
+    --topbar-h: calc(82px + var(--safe-top));
+    --botnav-h: calc(68px + var(--safe-bottom));
+    --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --ease-smooth: cubic-bezier(0.2, 1, 0.2, 1);
+
+    --pri: var(--primary, #A8C7FA);
+    --on-pri: var(--onPrimary, #063158);
+    --pri-mix-40: color-mix(in srgb, var(--pri) 40%, transparent);
+    --pri-mix-14: color-mix(in srgb, var(--pri) 14%, transparent);
+    --sec-c: var(--secondaryContainer, var(--pri-mix-14));
+    --on-sec-c: var(--onSecondaryContainer, var(--pri));
+
+    --bg: var(--background, #111418);
+    --surf-lo: var(--surfaceContainerLow, var(--surface, #191C20));
+    --surf-c: var(--surfaceContainer, var(--surface, #1D2024));
+    --surf-hi: var(--surfaceContainerHigh, var(--surfaceVariant, #282A2F));
+    --surf-xhi: var(--surfaceContainerHighest, var(--surfaceVariant, #33353A));
+
+    --on-surf: var(--onSurface, #E2E2E9);
+    --on-surf-var: var(--onSurfaceVariant, #C4C6D0);
+    --line: var(--outline, var(--onSurfaceVariant, #8E9099));
+    --out-var: var(--outlineVariant, #44474E);
+    --divider: color-mix(in srgb, var(--out-var) 45%, transparent);
+
+    --Good: #6EF2A8;
+    --Warn: #FFD166;
+    --Bad: var(--error, #F2B8B5);
+    --brand-telegram: #26A5E4;
+
+    --loader: 25px;
+    --loader-ring: 3px;
+
+    --fs-display: 28px;
+    --fs-heading: 17px;
+    --fs-title: 15px;
+    --fs-body: 13px;
+    --fs-caption: 11px;
+
+    --fs-category: 17px;
+    --fs-nav: 12px;
+}
+
+@media (prefers-color-scheme: light) {
+    :root {
+        --pri: var(--primary, #0B57D0);
+        --on-pri: var(--onPrimary, #FFFFFF);
+        --bg: var(--background, #F8F9FF);
+        --surf-lo: var(--surfaceContainerLow, var(--surface, #F2F3FA));
+        --surf-c: var(--surfaceContainer, var(--surface, #ECEEF4));
+        --surf-hi: var(--surfaceContainerHigh, var(--surfaceVariant, #E6E8EE));
+        --surf-xhi: var(--surfaceContainerHighest, var(--surfaceVariant, #E1E2E8));
+        --on-surf: var(--onSurface, #191C20);
+        --on-surf-var: var(--onSurfaceVariant, #44474E);
+        --line: var(--outline, var(--onSurfaceVariant, #74777F));
+        --out-var: var(--outlineVariant, #C4C6D0);
+
+        --Good: #0B7A4B;
+        --Warn: #9A5B00;
+        --Bad: var(--error, #B3261E);
+    }
+}
+
+*,
+*::before,
+*::after {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+    outline: none;
+}
+
+:focus-visible {
+    outline: 2px solid var(--pri);
+    outline-offset: 2px;
+}
+
+html,
+body {
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--on-surf);
+    font-family: 'Google Sans Flex', sans-serif;
+    overscroll-behavior: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+img {
+    -webkit-user-drag: none;
+    pointer-events: none;
+}
+
+button,
+input,
+select,
+textarea {
+    font-family: inherit;
+}
+
+#WebUI {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    max-width: 540px;
+    margin-inline: auto;
+    position: relative;
+    opacity: 0;
+    transition: opacity 0.25s;
+}
+
+#WebUI.Ready {
+    opacity: 1;
+}
+
+#LoadingScreen {
+    position: fixed;
+    inset: 0;
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    z-index: 9999;
+    transition: opacity 0.3s;
+    touch-action: none;
+    contain: layout style paint;
+}
+
+#LoadingScreen.Hide {
+    opacity: 0;
+    pointer-events: none;
+}
+
+.LoadingScreenAnimation {
+    position: relative;
+    width: var(--loader);
+    height: var(--loader);
+    border-radius: 50%;
+    background: conic-gradient(transparent 10%, var(--pri));
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - var(--loader-ring)), #000 calc(100% - var(--loader-ring)));
+    mask: radial-gradient(farthest-side, transparent calc(100% - var(--loader-ring)), #000 calc(100% - var(--loader-ring)));
+    animation: spin 0.8s linear infinite;
+}
+
+.LoadingScreenText {
+    font-size: var(--fs-heading);
+    font-weight: 600;
+    color: var(--on-surf-var);
+    letter-spacing: 0.3px;
+}
+
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.Header {
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 5;
+    padding: calc(16px + var(--safe-top)) 18px 14px;
+    background: color-mix(in srgb, var(--surf-lo) 85%, transparent);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border-bottom: 1px solid color-mix(in srgb, var(--out-var) 40%, transparent);
+    touch-action: none;
+    contain: layout style;
+}
+
+.HeaderText {
+    width: 100%;
+    transition: opacity 0.16s ease;
+}
+
+.HeaderTitle {
+    font-size: var(--fs-display);
+    font-weight: 800;
+    letter-spacing: -0.4px;
+    line-height: 1.1;
+}
+
+.HeaderDescription {
+    font-size: var(--fs-body);
+    font-weight: 400;
+    color: var(--on-surf-var);
+    letter-spacing: 0;
+    margin-top: 4px;
+    line-height: 1.45;
+}
+
+.Pages {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    touch-action: pan-y;
+    overscroll-behavior-x: none;
+    --page-base: 0%;
+    --page-drag: 0px;
+}
+
+.Page {
+    position: absolute;
+    inset: 0;
+    --page-lane: 0%;
+    transform: translateX(calc(var(--page-base) + var(--page-drag) + var(--page-lane)));
+    transition: transform 0.4s var(--ease-smooth);
+    will-change: transform;
+    overflow-y: auto;
+    overscroll-behavior-y: none;
+    touch-action: pan-y;
+    padding: calc(var(--topbar-h) + 16px) 14px calc(var(--botnav-h) + 12px);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    scrollbar-width: none;
+}
+
+.Page::-webkit-scrollbar {
+    display: none;
+}
+
+.Page:nth-child(2) {
+    --page-lane: 100%;
+}
+
+.Page:nth-child(3) {
+    --page-lane: 200%;
+}
+
+.Page:nth-child(4) {
+    --page-lane: 300%;
+}
+
+.Page:nth-child(5) {
+    --page-lane: 400%;
+}
+
+.Pages.Dragging .Page {
+    transition: none !important;
+}
+
+.Navigation {
+    position: absolute;
+    inset: auto 0 0;
+    z-index: 5;
+    background: color-mix(in srgb, var(--surf-lo) 85%, transparent);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border-top: 1px solid color-mix(in srgb, var(--out-var) 40%, transparent);
+    display: flex;
+    padding-bottom: var(--safe-bottom);
+    touch-action: none;
+    contain: layout style;
+}
+
+.NavigationBar,
+.NavigationBarActive {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 8px 0 10px;
+    gap: 4px;
+}
+
+.NavigationBar svg,
+.NavigationBarActive svg {
+    width: 64px;
+    height: 32px;
+    padding: 4px 20px;
+    box-sizing: border-box;
+    border-radius: 16px;
+    fill: var(--on-surf-var);
+    transition: fill 0.2s, background-color 0.25s var(--ease-smooth), transform 0.25s var(--spring);
+}
+
+.NavigationBarActive svg {
+    background-color: var(--sec-c);
+    fill: var(--on-sec-c);
+}
+
+.NavigationBar:active svg,
+.NavigationBarActive:active svg {
+    transform: scale(0.92);
+}
+
+.NavigationBarLabel {
+    font-size: var(--fs-nav);
+    font-weight: 600;
+    color: var(--on-surf-var);
+    opacity: 0.7;
+    transition: color 0.2s, opacity 0.2s;
+}
+
+.NavigationBarActive .NavigationBarLabel {
+    color: var(--pri);
+    font-weight: 700;
+    opacity: 1;
+}
+
+.NavigationBar,
+.NavigationBarActive,
+.ir-link,
+.chip {
+    cursor: pointer;
+    transition: transform 0.15s ease;
+}
+
+.NavigationBar:active,
+.NavigationBarActive:active,
+.ir-link:active,
+.chip:active {
+    transform: scale(0.94);
+}
+
+.BannerWrap {
+    position: relative;
+    width: 100%;
+    height: 23%;
+    border-radius: 32px;
+    overflow: hidden;
+    flex-shrink: 0;
+    border: 1px solid var(--divider);
+}
+
+.Banner {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0;
+    animation: none;
+}
+
+.Banner:first-of-type {
+    opacity: 1;
+}
+
+#WebUI.Ready .Banner {
+    animation: BannerCrossfade 26.5s infinite;
+}
+
+#WebUI.Ready .Banner:nth-of-type(2) {
+    animation-delay: -21.2s;
+}
+
+#WebUI.Ready .Banner:nth-of-type(3) {
+    animation-delay: -15.9s;
+}
+
+#WebUI.Ready .Banner:nth-of-type(4) {
+    animation-delay: -10.6s;
+}
+
+#WebUI.Ready .Banner:nth-of-type(5) {
+    animation-delay: -5.3s;
+}
+
+@keyframes BannerCrossfade {
+
+    0%,
+    18.5% {
+        opacity: 1;
+    }
+
+    20%,
+    98.5% {
+        opacity: 0;
+    }
+
+    100% {
+        opacity: 1;
+    }
+}
+
+.ProcessOverlay {
+    position: absolute;
+    bottom: 14px;
+    left: 14px;
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 7px 12px;
+    background: rgb(0 0 0 / 0.45);
+    border-radius: 14px;
+    border: 1px solid rgb(255 255 255 / 0.08);
+    box-shadow: 0 4px 16px rgb(0 0 0 / 0.35);
+}
+
+.ProcessLabel,
+.ProcessValue {
+    font-size: var(--fs-caption);
+    font-weight: 700;
+    color: rgb(255 255 255 / 0.5);
+    line-height: 1;
+}
+
+.ProcessLabel {
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+}
+
+.ProcessDot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    align-self: center;
+    background: rgb(255 255 255 / 0.35);
+    transition: background 0.2s;
+}
+
+.ProcessOverlay[data-state="on"] .ProcessDot {
+    background: #6EF2A8;
+    box-shadow: 0 0 6px rgb(110 242 168 / 0.6);
+}
+
+.ProcessOverlay[data-state="off"] .ProcessDot {
+    background: #F2B8B5;
+}
+
+.ProcessValue {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.5px;
+    transition: opacity 0.15s;
+}
+
+.Card {
+    background: var(--surf-c);
+    border: 1px solid var(--divider);
+    border-radius: 26px;
+    padding: 18px;
+    contain: style;
+}
+
+.CardLabel {
+    font-size: var(--fs-title);
+    font-weight: 700;
+    color: var(--on-surf);
+    letter-spacing: -0.1px;
+    line-height: 1.3;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 14px;
+}
+
+.CardLabel svg {
+    width: 17px;
+    height: 17px;
+    fill: var(--pri);
+    flex-shrink: 0;
+}
+
+
+.IndexRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--divider);
+}
+
+.IndexRowlabel {
+    font-size: var(--fs-body);
+    color: var(--on-surf-var);
+    flex-shrink: 0;
+}
+
+.IndexRowValue {
+    font-size: var(--fs-body);
+    font-weight: 600;
+    color: var(--on-surf);
+    text-align: right;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+#Latency,
+#Jitter {
+    transition: opacity 0.15s;
+    font-variant-numeric: tabular-nums;
+}
+
+.IndexRow:first-child,
+.Tweak:first-child {
+    padding-top: 0;
+}
+
+.IndexRow:last-child,
+.Tweak:last-child {
+    border-bottom: none;
+    padding-bottom: 0;
+}
+
+.TweakCategory {
+    font-size: var(--fs-category);
+    font-weight: 800;
+    line-height: 1.25;
+    color: var(--pri);
+    letter-spacing: -0.2px;
+    padding: 12px 8px 2px;
+}
+
+.Tweak {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--divider);
+}
+
+.TweakIcon {
+    width: 38px;
+    height: 38px;
+    padding: 9px;
+    border-radius: 14px;
+    background: var(--sec-c);
+    fill: var(--on-sec-c);
+    flex-shrink: 0;
+}
+
+.TweakBody {
+    flex: 1;
+    min-width: 0;
+}
+
+.TweakName {
+    font-size: var(--fs-title);
+    font-weight: 700;
+    color: var(--on-surf);
+    letter-spacing: -0.1px;
+    line-height: 1.3;
+}
+
+#PageSettings .Tweak {
+    align-items: center;
+}
+
+.TweakDescription {
+    font-size: var(--fs-body);
+    color: var(--on-surf-var);
+    margin-top: 4px;
+    line-height: 1.45;
+}
+
+.TweakWarn {
+    font-size: var(--fs-caption);
+    font-weight: 500;
+    letter-spacing: 0.1px;
+    color: var(--Warn);
+    margin-top: 4px;
+}
+
+.TweakWarn.TweakUnsupported {
+    color: var(--Bad);
+}
+
+.TweakGroup {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+    margin-top: 10px;
+}
+
+.TweakSub {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.TweakSubName {
+    font-size: var(--fs-body);
+    font-weight: 600;
+    color: var(--on-surf-var);
+}
+
+.TweakChips[hidden] {
+    display: none;
+}
+
+.TweakChips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 2px 0 4px;
+}
+
+.TweakChip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 12px;
+    border: 1px solid var(--out-var);
+    background: var(--surf-hi);
+    color: var(--on-surf-var);
+    font-size: var(--fs-body);
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.2s var(--ease-smooth), border-color 0.2s var(--ease-smooth), color 0.2s var(--ease-smooth), transform 0.15s ease;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.TweakChip:active {
+    transform: scale(0.95);
+}
+
+.TweakChip svg {
+    width: 14px;
+    height: 14px;
+    fill: currentColor;
+    flex-shrink: 0;
+}
+
+.TweakChip.TweakChipActive {
+    background: var(--pri);
+    border-color: var(--pri);
+    color: var(--on-pri);
+    font-weight: 700;
+    box-shadow: 0 2px 10px var(--pri-mix-40);
+}
+
+.TweakSelect {
+    position: relative;
+    width: 100%;
+}
+
+.TweakSelectField {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 11px 14px;
+    border: 1px solid var(--divider);
+    border-radius: 16px;
+    background: var(--surf-hi);
+    color: var(--on-surf);
+    font-size: var(--fs-body);
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.15s var(--ease-smooth);
+}
+
+.TweakSelectField:active {
+    border-color: var(--line);
+}
+
+.TweakSelectChevron {
+    width: 18px;
+    height: 18px;
+    fill: var(--on-surf-var);
+    flex-shrink: 0;
+    transition: transform 0.2s var(--ease-smooth);
+}
+
+.TweakSelect.TweakSelectOpen .TweakSelectChevron {
+    transform: rotate(180deg);
+}
+
+.TweakSelect.TweakSelectStatic .TweakSelectChevron {
+    visibility: hidden;
+}
+
+.TweakSelect.TweakSelectStatic .TweakSelectField {
+    cursor: default;
+}
+
+.TweakSelect.TweakSelectStatic .TweakSelectField:active {
+    border-color: var(--divider);
+}
+
+.TweakSelectMenu {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    z-index: 20;
+    max-height: 260px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    padding: 6px;
+    border: 1px solid var(--divider);
+    border-radius: 16px;
+    background: var(--surf-hi);
+    box-shadow: 0 6px 20px rgb(0 0 0 / 0.28);
+    transform-origin: top;
+    animation: TweakSelectIn 0.16s var(--ease-smooth);
+}
+
+.TweakSelectMenu::-webkit-scrollbar {
+    display: none;
+}
+
+@keyframes TweakSelectIn {
+    from {
+        opacity: 0;
+        transform: scaleY(0.92) translateY(-4px);
+    }
+}
+
+.TweakSelect.TweakSelectUp .TweakSelectMenu {
+    top: auto;
+    bottom: calc(100% + 6px);
+    transform-origin: bottom;
+    animation-name: TweakSelectInUp;
+}
+
+@keyframes TweakSelectInUp {
+    from {
+        opacity: 0;
+        transform: scaleY(0.92) translateY(4px);
+    }
+}
+
+.TweakSelectItem {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 12px 12px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--on-surf);
+    font-size: var(--fs-body);
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+}
+
+.TweakSelectItem[hidden] {
+    display: none;
+}
+
+.TweakSelectItem:active,
+.TweakSelectItem.TweakSelectCurrent {
+    background: var(--pri-mix-14);
+}
+
+.TweakSelectItem.TweakSelectCurrent {
+    color: var(--pri);
+    font-weight: 700;
+}
+
+.TweakSelectItem svg {
+    width: 18px;
+    height: 18px;
+    fill: var(--pri);
+    flex-shrink: 0;
+    visibility: hidden;
+}
+
+.TweakSelectItem.TweakSelectCurrent svg {
+    visibility: visible;
+}
+
+.TweakSelect.TweakSelectDisabled,
+.TweakChip.TweakSelectDisabled {
+    opacity: 0.66;
+    pointer-events: none;
+}
+
+#BtnExportLog {
+    color: var(--on-surf);
+    margin-top: 2px;
+    min-width: 52px;
+    justify-content: center;
+}
+
+.Switch {
+    position: relative;
+    width: 52px;
+    height: 32px;
+    flex-shrink: 0;
+    margin-top: 1px;
+}
+
+.Switch input {
+    position: absolute;
+    opacity: 0;
+    width: 0;
+    height: 0;
+}
+
+.SwitchTrack {
+    position: absolute;
+    inset: 0;
+    border-radius: 16px;
+    background: var(--surf-hi);
+    border: 2px solid var(--line);
+    transition: background-color 0.22s, border-color 0.22s;
+}
+
+.SwitchThumb {
+    position: absolute;
+    top: 50%;
+    left: 6px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--line);
+    transform: translateY(-50%) translateX(0) scale(1);
+    pointer-events: none;
+    transition: transform 0.25s var(--spring), background-color 0.2s, left 0.25s var(--spring), width 0.2s, height 0.2s, border-radius 0.2s;
+}
+
+.Switch:has(input:disabled) .SwitchTrack {
+    background: var(--pri-mix-14);
+    border: 1px solid var(--out-var);
+    opacity: 0.5;
+    cursor: default;
+}
+
+.Switch input:focus-visible~.SwitchTrack {
+    outline: 2px solid var(--pri);
+    outline-offset: 2px;
+}
+
+.Switch input:checked~.SwitchTrack {
+    background-color: var(--pri);
+    border-color: var(--pri);
+}
+
+.Switch input:checked~.SwitchTrack .SwitchThumb {
+    transform: translateY(-50%) translateX(18px) scale(1.5);
+    background-color: var(--on-pri);
+}
+
+.Switch input:indeterminate~.SwitchTrack .SwitchThumb {
+    left: 50%;
+    width: 12px;
+    height: 2px;
+    border-radius: 1px;
+    transform: translate(-50%, -50%);
+    background-color: var(--line);
+}
+
+.ir-icon-github {
+    fill: var(--on-surf);
+}
+
+.ir-icon-telegram {
+    fill: var(--brand-telegram);
+}
+
+.chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 14px;
+    background: var(--surf-hi);
+    border: 1px solid var(--out-var);
+    color: var(--on-surf);
+    border-radius: 20px;
+    font-size: var(--fs-body);
+    font-weight: 600;
+    margin: 4px 4px 0 0;
+    text-decoration: none;
+}
+
+.chip-avatar {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    object-fit: cover;
+}
+
+.chip-icon {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    padding: 3px;
+    background: var(--surf-xhi);
+}
+
+.IndexRow .chip {
+    margin: 0;
+}
+
+.AppCount {
+    margin-left: auto;
+    font-size: var(--fs-caption);
+    font-weight: 600;
+    color: var(--on-surf-var);
+}
+
+.AppTools {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 6px;
+}
+
+.AppSearch {
+    width: 100%;
+    background: var(--surf-hi);
+    color: var(--on-surf);
+    border: 1px solid var(--out-var);
+    border-radius: 14px;
+    padding: 10px 14px;
+    font: inherit;
+    font-size: var(--fs-body);
+}
+
+.AppSearch::placeholder {
+    color: var(--line);
+}
+
+.AppSearch:focus-visible {
+    outline: 2px solid var(--pri);
+    outline-offset: 1px;
+}
+
+.AppRow {
+    border-bottom: 1px solid var(--divider);
+    border-radius: 18px;
+    margin: 0 -8px;
+    padding: 0 8px;
+    transition: background-color 0.22s var(--ease-smooth), border-color 0.18s var(--ease-smooth);
+}
+
+.AppRow:last-child {
+    border-bottom: none;
+}
+
+.AppRow.AppOpen,
+.AppRow:has(+ .AppRow.AppOpen) {
+    border-bottom-color: transparent;
+}
+
+.AppRow.AppOpen {
+    background: color-mix(in srgb, var(--pri) 6%, var(--surf-hi));
+}
+
+.AppTrigger {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 9px 0;
+    border: 0;
+    border-radius: 14px;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: opacity 0.15s ease;
+}
+
+.AppRow:last-child:not(.AppOpen) .AppTrigger {
+    padding-bottom: 2px;
+}
+
+.AppTrigger:active {
+    opacity: 0.78;
+}
+
+.AppBadge[hidden] {
+    display: none;
+}
+
+.AppBadge {
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--sec-c);
+    color: var(--on-sec-c);
+    font-size: var(--fs-caption);
+    font-weight: 700;
+    letter-spacing: 0.1px;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.AppChevron {
+    width: 18px;
+    height: 18px;
+    fill: var(--on-surf-var);
+    flex-shrink: 0;
+    transition: transform 0.22s var(--ease-smooth), fill 0.2s var(--ease-smooth);
+}
+
+.AppRow.AppOpen .AppChevron {
+    transform: rotate(180deg);
+    fill: var(--pri);
+}
+
+.AppPanel {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition: grid-template-rows 0.24s var(--ease-smooth), opacity 0.18s var(--ease-smooth);
+}
+
+.AppRow.AppOpen .AppPanel {
+    grid-template-rows: 1fr;
+    opacity: 1;
+}
+
+.AppPanelInner {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    min-height: 0;
+}
+
+.AppProfileGroup {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px;
+    margin: 2px 0 10px;
+    border-radius: 14px;
+    background: var(--surf-c);
+    border: 1px solid var(--divider);
+}
+
+.AppProfileOption {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 9px 10px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--on-surf-var);
+    font-size: var(--fs-body);
+    font-weight: 600;
+    text-align: center;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.2s var(--ease-smooth), color 0.2s var(--ease-smooth), transform 0.15s ease, box-shadow 0.2s var(--ease-smooth);
+}
+
+.AppProfileOption:active {
+    transform: scale(0.96);
+}
+
+.AppProfileOption.AppProfileActive {
+    background: var(--pri);
+    color: var(--on-pri);
+    font-weight: 700;
+    box-shadow: 0 2px 8px var(--pri-mix-40);
+}
+
+.AppProfileGroup[data-saving] {
+    opacity: 0.65;
+}
+
+.AppProfileGroup[data-saving] .AppProfileOption {
+    cursor: progress;
+}
+
+@media (hover: hover) {
+    .AppRow:not(.AppOpen):hover {
+        background: color-mix(in srgb, var(--surf-hi) 45%, transparent);
+    }
+
+    .AppProfileOption:not(.AppProfileActive):hover {
+        color: var(--on-surf);
+    }
+}
+
+.AppIcon {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+}
+
+.AppIconFallback {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: var(--sec-c);
+    color: var(--on-sec-c);
+    font-size: 16px;
+    font-weight: 700;
+    display: grid;
+    place-items: center;
+}
+
+.AppIcon img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.AppText {
+    flex: 1;
+    min-width: 0;
+}
+
+.AppName {
+    font-size: var(--fs-body);
+    font-weight: 600;
+    color: var(--on-surf);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.AppPackage {
+    font-size: var(--fs-caption);
+    color: var(--on-surf-var);
+    letter-spacing: 0.1px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.AppEmpty {
+    font-size: var(--fs-body);
+    color: var(--on-surf-var);
+    padding: 14px 0 2px;
+    text-align: center;
+}
+
+.Snack {
+    position: fixed;
+    bottom: calc(80px + var(--safe-bottom));
+    left: 50%;
+    transform: translateX(-50%) translateY(20px) scale(0.92);
+    background: color-mix(in srgb, var(--surf-hi) 92%, var(--pri));
+    color: var(--on-surf);
+    font-size: var(--fs-body);
+    font-weight: 600;
+    padding: 10px 22px;
+    border-radius: 14px;
+    border: 1px solid var(--divider);
+    width: max-content;
+    max-width: calc(100vw - 32px);
+    white-space: normal;
+    text-align: center;
+    opacity: 0;
+    transition: opacity 0.25s var(--ease-smooth), transform 0.32s var(--spring);
+    pointer-events: none;
+    z-index: 100;
+    box-shadow: 0 6px 20px rgb(0 0 0 / 0.25);
+}
+
+.Snack.Show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+}
+
+[data-theme="MiuiX"] {
+    --bg: #F2F3F5;
+    --on-surf: #101114;
+    --on-surf-var: #6B7280;
+    --surf-lo: #F2F3F5;
+    --surf-c: #FFFFFF;
+    --surf-hi: #F1F2F5;
+    --surf-xhi: #E7E9ED;
+
+    --pri: #3482FF;
+    --pri-ink: #1F6FEB;
+    --on-pri: #FFFFFF;
+    --pri-mix-40: color-mix(in srgb, var(--pri) 40%, transparent);
+    --pri-mix-14: color-mix(in srgb, var(--pri) 14%, transparent);
+    --sec-c: var(--pri-mix-14);
+    --on-sec-c: var(--pri-ink);
+
+    --line: #DCE0E6;
+    --out-var: #E7E9EE;
+    --divider: #E7EAEF;
+
+    --Good: #0B7A4B;
+    --Warn: #9A5B00;
+    --Bad: #C0392B;
+
+    --mx-card: 20px;
+    --mx-ctl: 12px;
+    --mx-shadow: 0 1px 2px rgb(16 24 40 / 0.04), 0 14px 32px -24px rgb(16 24 40 / 0.35);
+    --mx-shadow-pop: 0 18px 44px -20px rgb(16 24 40 / 0.40), 0 2px 8px rgb(16 24 40 / 0.05);
+}
+
+@media (prefers-color-scheme: dark) {
+    [data-theme="MiuiX"] {
+        --bg: #000000;
+        --on-surf: #F2F2F7;
+        --on-surf-var: #8E8E93;
+        --surf-lo: #000000;
+        --surf-c: #1C1C1E;
+        --surf-hi: #2C2C2E;
+        --surf-xhi: #3A3A3C;
+        --pri-ink: #6EA8FF;
+        --pri-mix-14: color-mix(in srgb, var(--pri) 22%, transparent);
+        --line: #3A3A3C;
+        --out-var: #2C2C2E;
+        --divider: #26262A;
+        --Good: #6EF2A8;
+        --Warn: #FFD166;
+        --Bad: #FF8F8A;
+        --mx-shadow: 0 1px 2px rgb(0 0 0 / 0.5);
+        --mx-shadow-pop: 0 20px 44px -18px rgb(0 0 0 / 0.8);
+    }
+}
+
+[data-theme="MiuiX"] .Page {
+    padding: calc(var(--topbar-h) + 12px) 16px calc(var(--botnav-h) + 18px);
+    gap: 12px;
+}
+
+[data-theme="MiuiX"] .Header {
+    padding: calc(20px + var(--safe-top)) 20px 15px;
+    background: color-mix(in srgb, var(--bg) 76%, transparent);
+    border-bottom: 0;
+    box-shadow: none;
+    backdrop-filter: saturate(180%) blur(20px);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 10px), transparent);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 10px), transparent);
+}
+
+[data-theme="MiuiX"] .HeaderTitle {
+    font-size: var(--fs-display);
+    font-weight: 700;
+    letter-spacing: -0.7px;
+    line-height: 1.12;
+}
+
+[data-theme="MiuiX"] .HeaderDescription {
+    font-size: var(--fs-body);
+    line-height: 1.4;
+    color: var(--on-surf-var);
+    margin-top: 3px;
+    letter-spacing: 0.1px;
+}
+
+[data-theme="MiuiX"] .BannerWrap {
+    border: 0;
+    border-radius: var(--mx-card);
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07);
+}
+
+[data-theme="MiuiX"] .BannerWrap::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    background: linear-gradient(to top, rgb(0 0 0 / 0.30), rgb(0 0 0 / 0) 46%);
+}
+
+[data-theme="MiuiX"] .ProcessOverlay {
+    z-index: 2;
+    bottom: 12px;
+    left: 12px;
+    padding: 5px 10px;
+    gap: 6px;
+    border: 0;
+    border-radius: 10px;
+    background: rgb(0 0 0 / 0.34);
+    box-shadow: none;
+    backdrop-filter: blur(14px) saturate(140%);
+    -webkit-backdrop-filter: blur(14px) saturate(140%);
+}
+
+[data-theme="MiuiX"] .ProcessLabel {
+    font-size: var(--fs-caption);
+    letter-spacing: 0.9px;
+    color: rgb(255 255 255 / 0.60);
+}
+
+[data-theme="MiuiX"] .ProcessValue {
+    font-size: var(--fs-caption);
+    color: #FFFFFF;
+    font-variant-numeric: tabular-nums;
+}
+
+[data-theme="MiuiX"] .Card {
+    padding: 16px;
+    border: 0;
+    border-radius: var(--mx-card);
+    background: var(--surf-c);
+    box-shadow: var(--mx-shadow);
+}
+
+[data-theme="MiuiX"] .CardLabel {
+    gap: 7px;
+    margin-bottom: 10px;
+    font-size: var(--fs-title);
+    font-weight: 600;
+    letter-spacing: -0.1px;
+}
+
+[data-theme="MiuiX"] .CardLabel svg {
+    width: 17px;
+    height: 17px;
+    fill: var(--pri-ink);
+}
+
+[data-theme="MiuiX"] .IndexRow {
+    padding: 11px 0;
+    gap: 12px;
+    border-bottom-color: var(--divider);
+}
+
+[data-theme="MiuiX"] .IndexRowlabel {
+    font-size: var(--fs-body);
+    color: var(--on-surf-var);
+}
+
+[data-theme="MiuiX"] .IndexRowValue {
+    font-size: var(--fs-body);
+    font-weight: 600;
+    letter-spacing: -0.1px;
+    font-variant-numeric: tabular-nums;
+}
+
+[data-theme="MiuiX"] #PageTweaks {
+    gap: 0;
+}
+
+[data-theme="MiuiX"] #PageSettings {
+    gap: 0;
+}
+
+[data-theme="MiuiX"] .TweakCategory {
+    padding: 20px 4px 6px;
+    font-size: var(--fs-category);
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: -0.2px;
+    text-transform: none;
+    color: var(--on-surf);
+}
+
+[data-theme="MiuiX"] #PageSettings>.Card,
+[data-theme="MiuiX"] #PageTweaks>.Card {
+    position: relative;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 0;
+    background: var(--surf-c);
+    box-shadow: none;
+}
+
+[data-theme="MiuiX"] #PageSettings>.Card:first-child {
+    border-radius: var(--mx-card);
+    box-shadow: var(--mx-shadow);
+}
+
+[data-theme="MiuiX"] #PageSettings>.Card:nth-child(2) {
+    margin-top: 14px;
+    border-radius: var(--mx-card);
+    box-shadow: var(--mx-shadow);
+}
+
+[data-theme="MiuiX"] #PageSettings>.Card:nth-child(3) {
+    margin-top: 14px;
+    border-radius: var(--mx-card) var(--mx-card) 0 0;
+}
+
+[data-theme="MiuiX"] #PageTweaks>.TweakCategory+.Card {
+    border-radius: var(--mx-card) var(--mx-card) 0 0;
+}
+
+[data-theme="MiuiX"] #PageSettings>.Card:last-child,
+[data-theme="MiuiX"] #PageTweaks>.Card:last-child,
+[data-theme="MiuiX"] #PageTweaks>.Card:has(+ .TweakCategory) {
+    border-radius: 0 0 var(--mx-card) var(--mx-card);
+}
+
+[data-theme="MiuiX"] #PageSettings>.Card:nth-child(n+4)::before,
+[data-theme="MiuiX"] #PageTweaks>.Card+.Card::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 66px;
+    right: 16px;
+    height: 1px;
+    background: var(--divider);
+    pointer-events: none;
+}
+
+[data-theme="MiuiX"] .Tweak {
+    position: relative;
+    padding: 15px 0;
+    gap: 14px;
+    border-bottom: 0;
+    align-items: center;
+}
+
+[data-theme="MiuiX"] .Card>.Tweak:first-child,
+[data-theme="MiuiX"] .Card>.Tweak:last-child {
+    padding-top: 15px;
+    padding-bottom: 15px;
+}
+
+[data-theme="MiuiX"] .Tweak:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    left: 50px;
+    right: 0;
+    bottom: 0;
+    height: 1px;
+    background: var(--divider);
+    pointer-events: none;
+}
+
+[data-theme="MiuiX"] .TweakIcon {
+    width: 36px;
+    height: 36px;
+    padding: 8px;
+    border-radius: 12px;
+    background: var(--pri-mix-14);
+    fill: var(--pri-ink);
+}
+
+[data-theme="MiuiX"] .TweakName {
+    font-size: var(--fs-title);
+    font-weight: 600;
+    letter-spacing: -0.1px;
+    line-height: 1.3;
+}
+
+[data-theme="MiuiX"] .TweakDescription {
+    margin-top: 3px;
+    font-size: var(--fs-body);
+    line-height: 1.4;
+    color: var(--on-surf-var);
+}
+
+[data-theme="MiuiX"] .TweakWarn {
+    margin-top: 5px;
+    font-size: var(--fs-caption);
+}
+
+[data-theme="MiuiX"] .SwitchTrack {
+    border: 0;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--on-surf) 12%, var(--surf-hi));
+}
+
+[data-theme="MiuiX"] .SwitchThumb {
+    left: 4px;
+    width: 24px;
+    height: 24px;
+    background: #FFFFFF;
+    box-shadow: 0 2px 5px rgb(16 24 40 / 0.18), 0 1px 1px rgb(16 24 40 / 0.10);
+}
+
+[data-theme="MiuiX"] .Switch input:checked~.SwitchTrack {
+    background-color: var(--pri);
+}
+
+[data-theme="MiuiX"] .Switch input:checked~.SwitchTrack .SwitchThumb {
+    transform: translateY(-50%) translateX(20px);
+    background-color: #FFFFFF;
+}
+
+[data-theme="MiuiX"] .Switch input:indeterminate~.SwitchTrack .SwitchThumb {
+    left: 50%;
+    width: 12px;
+    height: 2px;
+    border-radius: 1px;
+    transform: translate(-50%, -50%);
+    background-color: var(--on-surf-var);
+    box-shadow: none;
+}
+
+[data-theme="MiuiX"] .Switch:has(input:disabled) .SwitchTrack {
+    background: color-mix(in srgb, var(--on-surf) 8%, var(--surf-xhi));
+    opacity: 0.6;
+}
+
+[data-theme="MiuiX"] .TweakSelect.TweakSelectOpen {
+    z-index: 30;
+}
+
+[data-theme="MiuiX"] .Card:has(.TweakSelectOpen) {
+    z-index: 4;
+}
+
+[data-theme="MiuiX"] .TweakSelectField {
+    width: 100%;
+    padding: 11px 12px;
+    border: 0;
+    border-radius: var(--mx-ctl);
+    background: var(--surf-hi);
+    color: var(--on-surf);
+    font-size: var(--fs-body);
+    font-weight: 600;
+}
+
+[data-theme="MiuiX"] .TweakSelectField:active,
+[data-theme="MiuiX"] .TweakSelect.TweakSelectOpen .TweakSelectField {
+    background: var(--surf-xhi);
+    border-color: transparent;
+}
+
+[data-theme="MiuiX"] .TweakSelect.TweakSelectStatic .TweakSelectField:active {
+    background: var(--surf-hi);
+}
+
+[data-theme="MiuiX"] .TweakSelectChevron {
+    width: 18px;
+    height: 18px;
+    fill: var(--on-surf-var);
+}
+
+[data-theme="MiuiX"] .TweakSelectMenu {
+    padding: 6px;
+    border: 0;
+    border-radius: 16px;
+    background: var(--surf-c);
+    box-shadow: var(--mx-shadow-pop);
+}
+
+[data-theme="MiuiX"] .TweakSelectItem {
+    padding: 11px 12px;
+    border-radius: 10px;
+    font-size: var(--fs-body);
+    font-weight: 500;
+}
+
+[data-theme="MiuiX"] .TweakSelectItem.TweakSelectCurrent {
+    background: var(--pri-mix-14);
+    color: var(--pri-ink);
+    font-weight: 600;
+}
+
+[data-theme="MiuiX"] .TweakSelectItem svg {
+    fill: var(--pri-ink);
+}
+
+[data-theme="MiuiX"] .TweakChip {
+    padding: 6px 12px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--surf-hi);
+    color: var(--on-surf);
+    font-size: var(--fs-body);
+    font-weight: 500;
+}
+
+[data-theme="MiuiX"] .TweakChip.TweakChipActive {
+    background: var(--pri);
+    color: var(--on-pri);
+    font-weight: 600;
+    box-shadow: 0 6px 14px -8px var(--pri-mix-40);
+}
+
+[data-theme="MiuiX"] .chip {
+    padding: 5px 12px 5px 8px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--surf-hi);
+    color: var(--on-surf);
+    font-size: var(--fs-body);
+    font-weight: 500;
+}
+
+[data-theme="MiuiX"] .Snack {
+    padding: 11px 18px;
+    border: 0;
+    border-radius: 15px;
+    background: color-mix(in srgb, #1C1C1E 92%, transparent);
+    color: #FFFFFF;
+    font-size: var(--fs-body);
+    font-weight: 500;
+    box-shadow: 0 18px 44px -20px rgb(0 0 0 / 0.55);
+    backdrop-filter: blur(16px) saturate(160%);
+    -webkit-backdrop-filter: blur(16px) saturate(160%);
+}
+
+[data-theme="MiuiX"] .Navigation {
+    border-top: 0;
+    background: color-mix(in srgb, var(--bg) 80%, transparent);
+    box-shadow: 0 -1px 0 var(--divider);
+    backdrop-filter: saturate(180%) blur(20px);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+}
+
+[data-theme="MiuiX"] .NavigationBar,
+[data-theme="MiuiX"] .NavigationBarActive {
+    padding: 8px 0 10px;
+    gap: 4px;
+}
+
+[data-theme="MiuiX"] .NavigationBar svg,
+[data-theme="MiuiX"] .NavigationBarActive svg {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: 8px;
+    background: transparent;
+    fill: var(--on-surf-var);
+    transition: transform 0.26s var(--spring), fill 0.2s var(--ease-smooth);
+}
+
+[data-theme="MiuiX"] .NavigationBarActive svg {
+    transform: translateY(-1px) scale(1.06);
+    fill: var(--pri-ink);
+}
+
+[data-theme="MiuiX"] .NavigationBarLabel {
+    font-size: var(--fs-nav);
+    font-weight: 500;
+    letter-spacing: 0.1px;
+    color: var(--on-surf-var);
+    opacity: 1;
+}
+
+[data-theme="MiuiX"] .NavigationBarActive .NavigationBarLabel {
+    font-weight: 600;
+    color: var(--pri-ink);
+}
+
+[data-theme="MiuiX"] .NavigationBar:active svg,
+[data-theme="MiuiX"] .NavigationBarActive:active svg {
+    transform: scale(0.9);
+    transition-duration: 0.12s;
+}
+
+[data-theme="MiuiX"] .AppRow {
+    border-radius: 16px;
+}
+
+[data-theme="MiuiX"] .AppRow.AppOpen {
+    background: var(--surf-hi);
+}
+
+[data-theme="MiuiX"] .AppRow.AppOpen .AppChevron {
+    fill: var(--pri-ink);
+}
+
+[data-theme="MiuiX"] .AppBadge {
+    font-weight: 600;
+}
+
+[data-theme="MiuiX"] .AppProfileGroup {
+    border: 0;
+    border-radius: var(--mx-ctl);
+    background: var(--surf-c);
+}
+
+[data-theme="MiuiX"] .AppProfileOption {
+    border-radius: 9px;
+}
+
+[data-theme="MiuiX"] .AppProfileOption.AppProfileActive {
+    font-weight: 600;
+    box-shadow: 0 6px 14px -8px var(--pri-mix-40);
+}
+
+@media (prefers-color-scheme: dark) {
+    [data-theme="MiuiX"] .Card {
+        box-shadow: none;
+    }
+
+    [data-theme="MiuiX"] .TweakSelectMenu {
+        background: var(--surf-hi);
+    }
+
+    [data-theme="MiuiX"] .Snack {
+        background: color-mix(in srgb, #2C2C2E 94%, transparent);
+    }
+
+    [data-theme="MiuiX"] .BannerWrap::after {
+        background: linear-gradient(to top, rgb(0 0 0 / 0.50), rgb(0 0 0 / 0) 50%);
+    }
+
+    [data-theme="MiuiX"] .BannerWrap {
+        box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05);
+    }
+}
