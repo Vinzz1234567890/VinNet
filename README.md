@@ -41,14 +41,14 @@ VinNet tunes the knobs Android and the kernel already expose. No VPN. No proxy. 
 
 Most "network optimizer" modules are fan fiction with root access. Scripts from a forum dumpster. Random sysctls from 2014. Commands that never existed. Then a green "Enabled" badge doing its best impersonation of truth. Absolutely cooked.
 
-| Mid modules | VinNet |
-| :-- | :-- |
-| Copied scripts, zero tests | AOSP/kernel knobs, each tested |
-| Apply once, pray, done | Apply, re-read live state, report |
-| "Enabled" when the tweak is dead | Unsupported = disabled. Unknown = indeterminate |
-| One path for every phone. L take | Per-interface QDISC, kernel probe, per-queue |
-| Reboot nukes it. Nobody cares | Persistent Tweaks restores it, opt in |
-| No logs. Just vibes and screenshots | One log with reasons |
+| Mid modules                         | VinNet                                          |
+| :---------------------------------- | :---------------------------------------------- |
+| Copied scripts, zero tests          | AOSP/kernel knobs, each tested                  |
+| Apply once, pray, done              | Apply, re-read live state, report               |
+| "Enabled" when the tweak is dead    | Unsupported = disabled. Unknown = indeterminate |
+| One path for every phone. L take    | Per-interface QDISC, kernel probe, per-queue    |
+| Reboot nukes it. Nobody cares       | Saved intent is restored after boot             |
+| No logs. Just vibes and screenshots | One log with reasons                            |
 
 If your module has never once told you something failed, it is not optimized. It is quiet and delulu.
 
@@ -56,18 +56,18 @@ If your module has never once told you something failed, it is not optimized. It
 
 Eight tweaks. Tested. Zero decorative junk.
 
-| Tweak | Group | What it does |
-| :-- | :-- | :-- |
-| IP Reach Disconnect | Gaming | Keeps Wi-Fi from dropping on unstable networks |
-| QDISC | Gaming | 10 disciplines, all or one interface |
-| Wi-Fi Force Low Latency Mode | Gaming | Low-latency mode, hi-perf fallback |
-| Network Avoid Bad Wi-Fi + Mobile Data Always ON | Gaming | Keeps Wi-Fi, stops cellular cutting in |
-| BLE Scan Always Enabled | Gaming | Fewer jitter spikes on 2.4 GHz |
-| Wi-Fi Scan Throttle | Gaming | Less scanning, less jitter, more battery |
-| Optimize NetDev | Multitasking | Bigger netdev backlog and NAPI budget under load |
-| TCP Slow Start After Idle | Multitasking | Keeps TCP throughput after idle gaps |
+| Tweak                                           | Group        | What it does                                     |
+| :---------------------------------------------- | :----------- | :----------------------------------------------- |
+| IP Reach Disconnect                             | Gaming       | Keeps Wi-Fi from dropping on unstable networks   |
+| QDISC                                           | Gaming       | 10 disciplines, all or one interface             |
+| Wi-Fi Force Low Latency Mode                    | Gaming       | Low-latency mode, hi-perf fallback               |
+| Network Avoid Bad Wi-Fi + Mobile Data Always ON | Gaming       | Keeps Wi-Fi, stops cellular cutting in           |
+| BLE Scan Always Enabled                         | Gaming       | Fewer jitter spikes on 2.4 GHz                   |
+| Wi-Fi Scan Throttle                             | Gaming       | Less scanning, less jitter, more battery         |
+| Optimize NetDev                                 | Multitasking | Bigger netdev backlog and NAPI budget under load |
+| TCP Slow Start After Idle                       | Multitasking | Keeps TCP throughput after idle gaps             |
 
-Reset-prone tweaks are the ones Persistent Tweaks restores. FAQ has the list.
+Every tweak is persistent: the saved intent comes back after boot and during checks. FAQ has the list.
 
 <details>
 <summary>How a switch becomes a system call</summary>
@@ -83,18 +83,18 @@ The Web UI saves intent first. `service.sh` applies it, then re-reads live state
 <summary>The 10 disciplines, decoded</summary>
 <br />
 
-| Discipline | What it is |
-| :-- | :-- |
-| `pfifo_fast` | Classless FIFO, common kernel default |
-| `fq_codel` | Fair queue + CoDel, the bufferbloat fix |
-| `cake` | Fairer than `fq_codel`, handles overhead |
-| `fq` | Fair queuing per flow |
-| `sfq` | Stochastic fair queueing, the classic |
-| `codel` | Controlled delay AQM, no per-flow queues |
-| `pie` | Proportional integral AQM, CoDel cousin |
-| `fq_pie` | `fq` plus PIE |
-| `hhf` | Heavy-hitter filter, isolates fat flows |
-| `sfb` | Stochastic fair blue, fairness when congested |
+| Discipline   | What it is                                    |
+| :----------- | :-------------------------------------------- |
+| `pfifo_fast` | Classless FIFO, common kernel default         |
+| `fq_codel`   | Fair queue + CoDel, the bufferbloat fix       |
+| `cake`       | Fairer than `fq_codel`, handles overhead      |
+| `fq`         | Fair queuing per flow                         |
+| `sfq`        | Stochastic fair queueing, the classic         |
+| `codel`      | Controlled delay AQM, no per-flow queues      |
+| `pie`        | Proportional integral AQM, CoDel cousin       |
+| `fq_pie`     | `fq` plus PIE                                 |
+| `hhf`        | Heavy-hitter filter, isolates fat flows       |
+| `sfb`        | Stochastic fair blue, fairness when congested |
 
 QDISC specs carry tuned parameters. `cake` measures uplink with two 2 MB uploads to Cloudflare. Strict kernel says no, bare `cake` gets applied. Still works. Still honest.
 
@@ -104,7 +104,7 @@ QDISC specs carry tuned parameters. `cake` measures uplink with two 2 MB uploads
 <summary>Settings, not a mid-life crisis</summary>
 <br />
 
-**Theme:** Material or MiuiX. Saved in `Tweaks.json` and `localStorage`. Applied before first paint. No flash of the wrong look.
+**Theme:** Material or MiuiX. Saved in `Preference.json` and `localStorage`. Applied before first paint. No flash of the wrong look.
 
 **Log Level:** Off, Error, Info, Debug. Default is Error. Off wipes the log.
 
@@ -130,13 +130,12 @@ Only `fog` keeps the bundled `WCNSS_qcom_cfg.ini`. Other devices mount nothing (
 
 Root required. No PC, no fastboot, no terminal cosplay.
 
-| Do | What actually happens |
-| :-- | :-- |
+| Do                                                                                  | What actually happens                                                                                                           |
+| :---------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------ |
 | Flash `VinNet-*.zip` from <kbd>Modules</kbd> &rarr; <kbd>Install from storage</kbd> | Installer reads the device codename. `fog` keeps the vendor Wi-Fi config. Everyone else gets `skip_mount` and zero vendor files |
-| Reboot | Service waits for boot, publishes its PID, then starts the watchdog |
-| Open the Web UI | Daemon gets checked. If dead, it restarts on the spot |
-| Flip one switch | Intent saved to `/data/adb/VinNet`, applied, re-read live |
-| Optional: <kbd>Persistent Tweaks</kbd> | Reset-prone tweaks come back after boot and during checks |
+| Reboot                                                                              | Service waits for boot, publishes its PID, then starts the watchdog                                                             |
+| Open the Web UI                                                                     | Daemon gets checked. If dead, it restarts on the spot                                                                           |
+| Flip one switch                                                                     | Intent saved to `/data/adb/VinNet`, applied, re-read live                                                                       |
 
 > [!IMPORTANT]
 > Remove conflicting network modules first. Two modules writing the same `tc` and `settings` values make live state a liar. Not a flex.
@@ -160,7 +159,6 @@ Do not just say "laggy". That is not a bug report. That is a vibe.
 - The log
 - Root manager + version, device/ROM, Android version
 - The tweak. For QDISC, the interface and discipline
-- Whether Persistent Tweaks is on
 
 </details>
 
@@ -175,10 +173,10 @@ No. Anyone promising that is selling you vibes. Expect steadier ping and less ji
 </details>
 
 <details>
-<summary>What does Persistent Tweaks restore?</summary>
+<summary>Which tweaks are restored?</summary>
 <br />
 
-The reset-prone set: `IP Reach Disconnect`, `QDISC`, `Wi-Fi Force Low Latency Mode`, `Optimize NetDev`, and `TCP Slow Start After Idle`. After boot and during checks. Off by default. No forced behavior.
+Everything with a saved intent: `IP Reach Disconnect`, `QDISC`, `Wi-Fi Force Low Latency Mode`, and `TCP Slow Start After Idle` come back after boot and during checks. `Optimize NetDev` is profile-owned: its saved value is applied while an app mapped to Multitasking runs, and the device defaults return at idle.
 
 </details>
 
