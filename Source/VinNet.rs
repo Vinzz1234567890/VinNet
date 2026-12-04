@@ -430,11 +430,13 @@ impl Store {
             .collect()
     }
 
-    fn write_profiles(&self, profiles: &HashMap<String, String>) -> bool {
+    fn set_profile(&self, package: &str, profile: &str) -> bool {
         self.update_map(PREF_FILE, |map| {
-            map.retain(|key, _| !key.starts_with("Profile:"));
-            for (package, profile) in profiles {
-                map.insert(format!("Profile:{}", package), profile.clone());
+            let key = format!("Profile:{}", package);
+            if profile == "None" {
+                map.remove(&key);
+            } else {
+                map.insert(key, profile.to_string());
             }
         })
     }
@@ -1799,24 +1801,21 @@ fn cmd_profile(store: &Store, args: &[String]) {
                 println!("FAIL:invalid profile");
                 return;
             }
-            let mut profiles = store.profiles();
-            if profile == "None" {
-                profiles.remove(package);
-            } else {
-                profiles.insert(package.to_string(), profile.to_string());
-            }
-            if store.write_profiles(&profiles) {
+            if store.set_profile(package, profile) {
                 println!("OK");
             } else {
                 println!("FAIL:save");
             }
         }
         Some("clear") if args.len() >= 2 => {
-            let mut profiles = store.profiles();
-            profiles.remove(&args[1]);
+            let package = args[1].trim();
+            if !valid_package(package) {
+                println!("FAIL:invalid package");
+                return;
+            }
             println!(
                 "{}",
-                if store.write_profiles(&profiles) {
+                if store.set_profile(package, "None") {
                     "OK"
                 } else {
                     "FAIL:save"
@@ -2152,5 +2151,29 @@ mod tests {
         assert!(value_allowed("NetDev Budget + Budget Usecs", "1200+8000"));
         assert!(!value_allowed("NetDev Max Backlog", "999"));
         assert!(value_allowed("Wi-Fi Scan Throttle", "ON"));
+    }
+
+    #[test]
+    fn set_profile_preserves_other_apps() {
+        let dir = std::env::temp_dir().join(format!("vinnet_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let store = Store { dir: dir.clone() };
+        assert!(store.set_profile("com.one.app", "Gaming"));
+        assert!(store.set_profile("com.two.app", "Multitasking"));
+        let profiles = store.profiles();
+        assert_eq!(profiles.get("com.one.app").map(String::as_str), Some("Gaming"));
+        assert_eq!(
+            profiles.get("com.two.app").map(String::as_str),
+            Some("Multitasking")
+        );
+        assert!(store.set_profile("com.one.app", "None"));
+        let after = store.profiles();
+        assert_eq!(after.get("com.one.app"), None);
+        assert_eq!(
+            after.get("com.two.app").map(String::as_str),
+            Some("Multitasking")
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }
