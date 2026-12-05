@@ -2,19 +2,30 @@ const Core = '/data/adb/VinNet';
 const Service = '/data/adb/modules/VinNet/service.sh';
 
 let CallbackCounter = 0;
-function exec(cmd, Quiet = false) {
+const ExecTimeout = 20000;
+function Retire(Name) {
+    const Sink = () => { };
+    Sink.stdout = Sink.stderr = { emit: Sink };
+    Sink.emit = Sink;
+    window[Name] = Sink;
+    setTimeout(() => { delete window[Name]; }, 60000);
+}
+function exec(cmd, Quiet = false, Timeout = ExecTimeout) {
     return new Promise((resolve, reject) => {
-        if (window.ksu && typeof ksu.exec === 'function') {
-            const CallbackName = `__exec_cb_${++CallbackCounter}`, Start = performance.now();
-            window[CallbackName] = (Code, Output, Error) => {
-                delete window[CallbackName];
-                if (!Quiet) Log('Exec', `${Math.round(performance.now() - Start)} ms | exit ${Code} | ${cmd}`, 'Debug');
-                Code === 0 ? resolve((Output || '').trim()) : reject((Error || '').trim());
-            };
-            try { ksu.exec(cmd, JSON.stringify({}), CallbackName); } catch (e) { delete window[CallbackName]; reject(String(e)); }
-        } else {
-            resolve('');
+        if (!window.ksu || typeof ksu.exec !== 'function') { resolve(''); return; }
+        const CallbackName = `__exec_cb_${++CallbackCounter}`, Start = performance.now();
+        let Settled = false;
+        const Timer = setTimeout(() => Finish(-1, 'timeout'), Timeout);
+        function Finish(Code, Message) {
+            if (Settled) return;
+            Settled = true;
+            clearTimeout(Timer);
+            Retire(CallbackName);
+            if (!Quiet) Log('Exec', `${Math.round(performance.now() - Start)} ms | exit ${Code} | ${cmd}`, 'Debug');
+            Code === 0 ? resolve(Message) : reject(Message);
         }
+        window[CallbackName] = (Code, Output, Error) => Finish(Code, Code === 0 ? (Output || '').trim() : (Error || '').trim());
+        try { ksu.exec(cmd, JSON.stringify({}), CallbackName); } catch (e) { Finish(-1, String(e)); }
     });
 }
 
@@ -31,6 +42,7 @@ function runShell(Command, Quiet = false) {
             if (Settled) return;
             Settled = true;
             clearTimeout(Timer);
+            Retire(CallbackName);
             const Stdout = Out.join('\n').trim(), Stderr = Err.join('\n').trim();
             if (!Quiet) Log('Exec', `${Math.round(performance.now() - Start)} ms | exit ${Code} | spawn ${Command}`, 'Debug');
             Code === 0 ? resolve(Stdout) : reject(Stderr || Stdout || `exit ${Code}`);
@@ -42,7 +54,6 @@ function runShell(Command, Quiet = false) {
         };
         try {
             ksu.spawn(Command, '[]', JSON.stringify({}), CallbackName);
-            setTimeout(() => { delete window[CallbackName]; }, 2000);
         } catch (Err2) {
             clearTimeout(Timer);
             Settled = true;
@@ -96,9 +107,9 @@ addEventListener('unhandledrejection', Event => {
     Log('Error:promise', `${Reason?.stack || Reason || 'unknown'}`);
 });
 
-async function FetchJSON(File, Quiet = false) {
+async function FetchJSON(File, Quiet = false, Timeout = ExecTimeout) {
     let Raw = '';
-    try { Raw = await exec(`cat ${Core}/${File} 2>/dev/null`, Quiet); } catch { return null; }
+    try { Raw = await exec(`cat ${Core}/${File} 2>/dev/null`, Quiet, Timeout); } catch { return null; }
     if (!Raw) return null;
     try { return JSON.parse(Raw); }
     catch (Err) { Log(`JSON:${File}`, `${Err || 'parse failed'} | ${Raw.slice(0, 200)}`); return null; }
@@ -106,7 +117,7 @@ async function FetchJSON(File, Quiet = false) {
 
 let DataRequest = null;
 function FetchData(Quiet = false) {
-    if (!DataRequest) DataRequest = FetchJSON('Data.json', Quiet).finally(() => { DataRequest = null; });
+    if (!DataRequest) DataRequest = FetchJSON('Data.json', Quiet, 5000).finally(() => { DataRequest = null; });
     return DataRequest;
 }
 
@@ -448,12 +459,16 @@ const Vendor = [
 ];
 
 async function LoadInfo() {
-    const Data = await FetchData();
+    let Data = await FetchData();
+    for (let Retry = 0; !Data && Retry < 2; Retry++) {
+        await new Promise(Resolve => setTimeout(Resolve, 1000));
+        Data = await FetchData();
+    }
     requestAnimationFrame(() => {
         RenderEnvironment(Data);
         RenderMetadata(Data);
     });
-    await ExecFields(Vendor);
+    ExecFields(Vendor);
 }
 
 function RenderEnvironment(Data) {
@@ -496,7 +511,9 @@ async function ReadProcessID() {
         }
         ProcessID = Overlay.querySelector('#ProcessID');
     }
-    const Live = await exec(`sh ${Service} status`).catch(() => '');
+    let Live;
+    try { Live = await exec(`sh ${Service} status`, false, 5000); }
+    catch (Err) { Log('ProcessID', `probe | ${Err || 'failed'}`); return; }
     DaemonStatus = Live && Live !== 'STOPPED' ? Live : 'STOPPED';
     const Running = DaemonStatus !== 'STOPPED';
     ProcessID.textContent = Running ? DaemonStatus : '—';
@@ -558,7 +575,7 @@ function LiveTick() {
         const IDs = [...SelectDirty];
         SelectDirty.clear();
         for (const ID of IDs) {
-            if (PendingApplies.has(ID)) SelectDirty.add(ID);
+            if (PendingApplies.has(ID) || SelectRefreshing.has(ID)) SelectDirty.add(ID);
             else RefreshSelect(ID).catch(Err => Log(`Refresh:${ID}`, `${Err || 're-read failed'}`));
         }
     }
@@ -687,7 +704,7 @@ let QdiscProbe = null;
 async function ProbeSelect(Tweak) {
     const Keys = Object.keys(Tweak.Options);
     try {
-        QdiscProbe ??= await exec(`sh ${Service} probe-qdisc`);
+        QdiscProbe ??= await CheckExec(`sh ${Service} probe-qdisc`);
         const Accepted = new Set(QdiscProbe.split('\n').map(S => S.trim()).filter(Boolean));
         if (!Accepted.size) return [];
         return Keys.filter(K => K === 'pfifo_fast' || Accepted.has(K));
@@ -786,6 +803,11 @@ function RefreshWarnings() {
     }
 }
 
+async function CheckExec(Cmd) {
+    try { return await exec(Cmd, false, 6000); }
+    catch { return exec(Cmd, false, 6000); }
+}
+
 async function CheckTweaks() {
     const LiveState = new Map(), Unsupported = new Set(), SelectOptions = new Map();
     await Promise.all(Object.entries(Tweaks).map(async ([ID, Tweak]) => {
@@ -793,7 +815,7 @@ async function CheckTweaks() {
         const Cmd = Tweak.CheckCommand;
         let Out;
         try {
-            Out = BootLiveState.has(ID) ? BootLiveState.get(ID) : await exec(Cmd);
+            Out = BootLiveState.has(ID) ? BootLiveState.get(ID) : await CheckExec(Cmd);
             if (!Out) { Unsupported.add(ID); Log(`Check:${ID}`, `no output | cmd=${Cmd}`); return; }
             const Text = String(Out).trim();
             if (Tweak.Type === 'select') LiveState.set(ID, Tweak.Plain ? { all: Text } : ParseSelectOutput(ID, Out));
@@ -966,12 +988,17 @@ function RenderTweakCards(State) {
 }
 
 let TweaksRendered = false;
-async function RenderTweaks() {
-    if (TweaksRendered) return;
-    const State = await CheckTweaks();
-    if (TweaksRendered) return;
-    RenderTweakCards(State);
-    TweaksRendered = true;
+let TweaksLoading = null;
+function RenderTweaks() {
+    if (TweaksRendered) return Promise.resolve();
+    if (TweaksLoading) return TweaksLoading;
+    TweaksLoading = (async () => {
+        const State = await CheckTweaks();
+        if (TweaksRendered) return;
+        RenderTweakCards(State);
+        TweaksRendered = true;
+    })().finally(() => { TweaksLoading = null; });
+    return TweaksLoading;
 }
 
 async function ApplyTweak(ID, Payload, Target = 'all') {
@@ -1088,14 +1115,18 @@ function UpdateLogLevelDisplay(Level) {
 
 async function ApplyLogLevel(Level) {
     const Field = document.querySelector('#SettingLogLevel .TweakSelectField');
+    const Previous = LogLevel;
     Field.disabled = true;
+    LogLevel = Level;
+    UpdateLogLevelDisplay(Level);
+    SyncLogBufferState();
     try {
         await exec(`sh ${Service} log_level ${Level}`);
-        LogLevel = Level;
-        UpdateLogLevelDisplay(Level);
-        SyncLogBufferState();
         Toast(`${T('Log Level')} > ${Level}`);
     } catch (Err) {
+        LogLevel = Previous;
+        UpdateLogLevelDisplay(Previous);
+        SyncLogBufferState();
         Log('LogLevel', `${Level} | ${Err || 'save failed'}`);
         Toast(T('Unable to save setting'));
     } finally {
@@ -1141,16 +1172,20 @@ function UpdateThemeDisplay(Name) {
 
 async function ApplyThemeSetting(Name) {
     const Field = document.querySelector('#SettingTheme .TweakSelectField');
+    const Previous = Theme;
     Field.disabled = true;
+    Theme = Name;
+    ApplyTheme(Name);
+    UpdateThemeDisplay(Name);
     try {
         await exec(`sh ${Service} theme ${Name}`);
-        Theme = Name;
         try { localStorage.setItem('VinNet_Theme', Name); } catch (e) { }
-        ApplyTheme(Name);
-        UpdateThemeDisplay(Name);
         Toast(`${T('Theme')} > ${Name}`);
     } catch (Err) {
         Log('Theme', `${Name} | ${Err || 'save failed'}`);
+        Theme = Previous;
+        ApplyTheme(Previous);
+        UpdateThemeDisplay(Previous);
         Toast(T('Unable to save setting'));
     } finally {
         Field.disabled = false;
@@ -1226,14 +1261,17 @@ async function LoadLanguage() {
 
 async function ApplyLogBuffer(Size) {
     const Field = document.querySelector('#SettingLogBuffer .TweakSelectField');
+    const Previous = LogBuffer;
     Field.disabled = true;
+    LogBuffer = Size;
+    UpdateLogBufferDisplay(Size);
     try {
         await exec(`sh ${Service} log_buffer ${Size}`);
-        LogBuffer = Size;
-        UpdateLogBufferDisplay(Size);
         Toast(`${T('Log Buffer')} > ${Size}`);
     } catch (Err) {
         Log('LogBuffer', `${Size} | ${Err || 'save failed'}`);
+        LogBuffer = Previous;
+        UpdateLogBufferDisplay(Previous);
         Toast(T('Unable to save setting'));
     } finally {
         SyncLogBufferState();
@@ -1387,7 +1425,7 @@ function RenderRows(ContainerID, Rows) {
 
 const Profiles = {
     Apps: [], ByPackage: new Map(), Rows: new Map(), LoadedAt: 0, Loading: null, Query: '', Filter: 'user',
-    Expanded: null, Dirty: false, Selected: new Map(), Committed: new Map(), Tokens: new Map(),
+    Expanded: null, Selected: new Map(), Committed: new Map(), Tokens: new Map(),
 };
 let ProfileQueue = Promise.resolve();
 const AppCacheMs = 60000;
@@ -1484,6 +1522,8 @@ async function LoadApps() {
 
 function SyncAppProfile(Row, Choice) {
     const Active = Choice === 'Gaming' || Choice === 'Multitasking' ? Choice : 'None';
+    if (Row.dataset.choice === Active) return;
+    Row.dataset.choice = Active;
     const Badge = Row.querySelector('.AppBadge');
     if (Badge) {
         const Show = Active !== 'None';
@@ -1508,6 +1548,27 @@ function AppRowFor(Package) {
 function SyncProfileRows(Package, Choice) {
     const Row = AppRowFor(Package);
     if (Row) SyncAppProfile(Row, Choice);
+    MoveAppRow(Package);
+}
+
+function MoveAppRow(Package) {
+    const Row = AppRowFor(Package);
+    const List = document.getElementById('AppList');
+    if (!Row || !List || !Row.isConnected) return;
+    const Pinned = AppHasProfile(Package);
+    const Label = Profiles.ByPackage.get(Package)?.Label || Package;
+    let Target = null;
+    for (const Other of List.querySelectorAll('.AppRow')) {
+        if (Other === Row) continue;
+        const OtherPinned = AppHasProfile(Other.dataset.package);
+        if (OtherPinned !== Pinned) {
+            if (Pinned) { Target = Other; break; }
+            continue;
+        }
+        const OtherLabel = Profiles.ByPackage.get(Other.dataset.package)?.Label || Other.dataset.package;
+        if (AppCollator.compare(Label, OtherLabel) < 0) { Target = Other; break; }
+    }
+    List.insertBefore(Row, Target || List.querySelector('.AppEmpty'));
 }
 
 function SetProfileBusy(Package, Busy) {
@@ -1531,7 +1592,6 @@ function CommitProfile(Package, Profile) {
     if (Active === Profile) return;
     if (Profile === 'None') Profiles.Selected.delete(Package);
     else Profiles.Selected.set(Package, Profile);
-    Profiles.Dirty = true;
     SyncProfileRows(Package, Profile);
     Toast(`${AppLabelFor(Package)} > ${Profile === 'None' ? 'None' : T(Profile)}`);
 
@@ -1563,6 +1623,7 @@ function CommitProfile(Package, Profile) {
 }
 
 function SetAppExpanded(Row, Open) {
+    if (Row.classList.contains('AppOpen') === Open) return;
     Row.classList.toggle('AppOpen', Open);
     const Trigger = Row.querySelector('.AppTrigger');
     const Panel = Row.querySelector('.AppPanel');
@@ -1635,33 +1696,32 @@ function RenderApps() {
         Empty.dataset.i18n = Key;
         Empty.textContent = T(Key);
         Container.replaceChildren(Empty);
-        Profiles.Rows = new Map();
-        Profiles.Dirty = false;
         return;
     }
 
-    const PreviousRows = Profiles.Rows;
-    const NextRows = new Map();
-    Profiles.Rows = NextRows;
-    Container.replaceChildren();
-
+    const Rows = Profiles.Rows;
+    let Cursor = Container.firstElementChild;
     let Index = 0;
     const AppendChunk = () => {
         if (Token !== AppRenderToken) return;
         const End = Math.min(Index + AppRenderChunk, Visible.length);
-        const Fragment = document.createDocumentFragment();
         for (; Index < End; Index++) {
             const App = Visible[Index];
-            const Row = PreviousRows.get(App.Package) || CreateAppRow(App);
-            NextRows.set(App.Package, Row);
+            let Row = Rows.get(App.Package);
+            if (!Row) { Row = CreateAppRow(App); Rows.set(App.Package, Row); }
+            if (Row === Cursor) Cursor = Cursor.nextElementSibling;
+            else Container.insertBefore(Row, Cursor);
             SyncAppProfile(Row, Profiles.Selected.get(App.Package) || 'None');
             SetAppExpanded(Row, Profiles.Expanded === App.Package);
-            Fragment.appendChild(Row);
         }
-        Container.appendChild(Fragment);
         if (Index < Visible.length) {
             requestAnimationFrame(AppendChunk);
             return;
+        }
+        while (Cursor) {
+            const Next = Cursor.nextElementSibling;
+            Cursor.remove();
+            Cursor = Next;
         }
         if (Truncated) {
             const More = document.createElement('div');
@@ -1670,7 +1730,6 @@ function RenderApps() {
             More.textContent = T('Refine the search to see more');
             Container.appendChild(More);
         }
-        Profiles.Dirty = false;
     };
     AppendChunk();
 }
@@ -1730,10 +1789,7 @@ async function LoadBootState() {
 
 async function LoadProfiles(Force = false) {
     if (Profiles.Loading) return Profiles.Loading;
-    if (!Force && Profiles.LoadedAt && performance.now() - Profiles.LoadedAt < AppCacheMs) {
-        if (Profiles.Dirty) RenderApps();
-        return;
-    }
+    if (!Force && Profiles.LoadedAt && performance.now() - Profiles.LoadedAt < AppCacheMs) return;
     Profiles.Loading = (async () => {
         try { await LoadApps(); }
         catch (Err) { Log('Apps', `${Err || 'load failed'}`); }
@@ -2011,11 +2067,11 @@ async function Load() {
     Log('Session', navigator.userAgent, 'Info');
     setTimeout(() => { if (!Revealed) Log('Load', 'watchdog: data still pending after 8s'); Reveal(); }, 8000);
     FetchMonitor().catch(Err => Log('Monitor', `fetch | ${Err || 'failed'}`));
+    LoadInfo().catch(Err => Log('Info', `load | ${Err || 'failed'}`));
     await LoadBootState();
     await LoadLanguage();
     const Results = await Promise.allSettled([
         LoadTheme(),
-        LoadInfo(),
         EnsureDaemon().finally(RefreshProcessID),
         RenderLinks(),
         RenderTweaks(),
