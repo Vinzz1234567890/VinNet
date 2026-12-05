@@ -1386,11 +1386,13 @@ function RenderRows(ContainerID, Rows) {
 }
 
 const Profiles = {
-    Apps: [], LoadedAt: 0, Loading: null, Query: '', Filter: 'user',
+    Apps: [], ByPackage: new Map(), Rows: new Map(), LoadedAt: 0, Loading: null, Query: '', Filter: 'user',
     Expanded: null, Dirty: false, Selected: new Map(), Committed: new Map(), Tokens: new Map(),
 };
 let ProfileQueue = Promise.resolve();
 const AppCacheMs = 60000;
+const AppCollator = new Intl.Collator(undefined, { sensitivity: 'base' });
+const AppRowTemplate = document.getElementById('AppRowTemplate');
 let AppSearchTimer = 0;
 let AppRenderToken = 0;
 
@@ -1422,13 +1424,21 @@ async function LoadApps() {
     if (!Bridge) {
         if (typeof K.exec !== 'function') {
             Profiles.Apps = [];
+            Profiles.ByPackage.clear();
+            Profiles.Rows.clear();
             return;
         }
         const Out = await exec('pm list packages').catch(Err => { Log('Apps', `pm list | ${Err || 'failed'}`); return ''; });
         Names = PackageNames(Out);
     }
     Names = [...new Set(Names || [])];
-    if (!Names.length) { Profiles.Apps = []; Log('Apps', 'no packages reported', 'Debug'); return; }
+    if (!Names.length) {
+        Profiles.Apps = [];
+        Profiles.ByPackage.clear();
+        Profiles.Rows.clear();
+        Log('Apps', 'no packages reported', 'Debug');
+        return;
+    }
 
     const Infos = new Map();
     if (typeof K.getPackagesInfo === 'function') {
@@ -1455,14 +1465,20 @@ async function LoadApps() {
 
     Profiles.Apps = Names.map(Package => {
         const Info = Infos.get(Package) || {};
+        const Label = Info.appLabel || Package;
         const System = Info.isSystem != null ? Boolean(Info.isSystem) : (SystemSet ? SystemSet.has(Package) : false);
         return {
             Package,
-            Label: Info.appLabel || Package,
+            Label,
+            SearchLabel: Label.toLowerCase(),
+            SearchPackage: Package.toLowerCase(),
             System,
             Icon: Bridge ? `ksu://icon/${Package}` : '',
         };
-    }).sort((A, B) => A.Label.localeCompare(B.Label, undefined, { sensitivity: 'base' }));
+    }).sort((A, B) => AppCollator.compare(A.Label, B.Label));
+    Profiles.ByPackage.clear();
+    Profiles.Rows.clear();
+    for (const App of Profiles.Apps) Profiles.ByPackage.set(App.Package, App);
     Log('Apps', `${Profiles.Apps.length} apps of ${Names.length} from ${Bridge ? 'manager' : 'pm'}`, 'Debug');
 }
 
@@ -1486,7 +1502,7 @@ function SyncAppProfile(Row, Choice) {
 }
 
 function AppRowFor(Package) {
-    return document.querySelector(`#AppList .AppRow[data-package="${Package}"]`);
+    return Profiles.Rows.get(Package) || null;
 }
 
 function SyncProfileRows(Package, Choice) {
@@ -1502,7 +1518,7 @@ function SetProfileBusy(Package, Busy) {
 }
 
 function AppLabelFor(Package) {
-    return Profiles.Apps.find(App => App.Package === Package)?.Label || Package;
+    return Profiles.ByPackage.get(Package)?.Label || Package;
 }
 
 function AppHasProfile(Package) {
@@ -1513,7 +1529,6 @@ function AppHasProfile(Package) {
 function CommitProfile(Package, Profile) {
     const Active = Profiles.Selected.get(Package) || 'None';
     if (Active === Profile) return;
-    if ((Active === 'None') !== (Profile === 'None')) Profiles.Dirty = true;
     if (Profile === 'None') Profiles.Selected.delete(Package);
     else Profiles.Selected.set(Package, Profile);
     Profiles.Dirty = true;
@@ -1561,10 +1576,30 @@ function SetAppExpanded(Row, Open) {
 const AppSearchLimit = 30;
 const AppRenderChunk = 30;
 
+function CreateAppRow(App) {
+    const Clone = AppRowTemplate.content.cloneNode(true);
+    const Row = Clone.querySelector('.AppRow');
+    Row.dataset.package = App.Package;
+    const Icon = Row.querySelector('.AppIcon');
+    const Fallback = Icon.querySelector('.AppIconFallback');
+    Fallback.textContent = (App.Label || App.Package).charAt(0).toUpperCase();
+    const Img = Icon.querySelector('img');
+    if (App.Icon) {
+        Img.addEventListener('load', () => Fallback.remove(), { once: true });
+        Img.addEventListener('error', () => Img.remove(), { once: true });
+        Img.loading = 'lazy';
+        Img.src = App.Icon;
+        if (Img.complete && Img.naturalWidth > 0) Fallback.remove();
+    } else Img.remove();
+    Row.querySelector('.AppName').textContent = App.Label;
+    Row.querySelector('.AppPackage').textContent = App.Package;
+    Row.querySelector('.AppProfileGroup')?.setAttribute('aria-label', App.Label);
+    return Row;
+}
+
 function RenderApps() {
     const Container = document.getElementById('AppList');
-    const Template = document.getElementById('AppRowTemplate');
-    if (!Container || !Template) return;
+    if (!Container || !AppRowTemplate) return;
     const Token = ++AppRenderToken;
     const Query = Profiles.Query.trim().toLowerCase();
     const ShowSystem = Profiles.Filter === 'system';
@@ -1573,16 +1608,15 @@ function RenderApps() {
     if (ClearBtn) ClearBtn.hidden = !Profiles.Query.length;
 
     const Matches = Profiles.Apps
-        .filter(App => App.System === ShowSystem && (!Query || App.Label.toLowerCase().includes(Query) || App.Package.toLowerCase().includes(Query)))
+        .filter(App => App.System === ShowSystem && (!Query || App.SearchLabel.includes(Query) || App.SearchPackage.includes(Query)))
         .sort((A, B) => {
             const APrio = AppHasProfile(A.Package) ? 0 : 1;
             const BPrio = AppHasProfile(B.Package) ? 0 : 1;
-            return APrio !== BPrio ? APrio - BPrio : A.Label.localeCompare(B.Label, undefined, { sensitivity: 'base' });
+            return APrio !== BPrio ? APrio - BPrio : AppCollator.compare(A.Label, B.Label);
         });
     const Searching = Query.length > 0;
     const Visible = Searching ? Matches.slice(0, AppSearchLimit) : Matches;
     const Truncated = Searching && Matches.length > Visible.length;
-    Container.replaceChildren();
 
     const Count = document.getElementById('AppCount');
     if (Count) {
@@ -1600,51 +1634,42 @@ function RenderApps() {
         const Key = Profiles.Apps.length ? 'No apps found' : 'Application list unavailable';
         Empty.dataset.i18n = Key;
         Empty.textContent = T(Key);
-        Container.appendChild(Empty);
+        Container.replaceChildren(Empty);
+        Profiles.Rows = new Map();
+        Profiles.Dirty = false;
         return;
     }
 
+    const Rows = new Array(Visible.length);
+    const NextRows = new Map();
     let Index = 0;
     const AppendChunk = () => {
         if (Token !== AppRenderToken) return;
         const End = Math.min(Index + AppRenderChunk, Visible.length);
-        const Fragment = document.createDocumentFragment();
         for (; Index < End; Index++) {
             const App = Visible[Index];
-            const Clone = Template.content.cloneNode(true);
-            const Row = Clone.querySelector('.AppRow');
-            Row.dataset.package = App.Package;
-            const Icon = Row.querySelector('.AppIcon');
-            const Fallback = Icon.querySelector('.AppIconFallback');
-            Fallback.textContent = (App.Label || App.Package).charAt(0).toUpperCase();
-            const Img = Icon.querySelector('img');
-            if (App.Icon) {
-                Img.addEventListener('load', () => Fallback.remove(), { once: true });
-                Img.addEventListener('error', () => Img.remove(), { once: true });
-                Img.loading = 'lazy';
-                Img.src = App.Icon;
-                if (Img.complete && Img.naturalWidth > 0) Fallback.remove();
-            } else Img.remove();
-            Row.querySelector('.AppName').textContent = App.Label;
-            Row.querySelector('.AppPackage').textContent = App.Package;
-            Row.querySelector('.AppProfileGroup')?.setAttribute('aria-label', App.Label);
+            const Row = Profiles.Rows.get(App.Package) || CreateAppRow(App);
+            NextRows.set(App.Package, Row);
+            Rows[Index] = Row;
             SyncAppProfile(Row, Profiles.Selected.get(App.Package) || 'None');
             SetAppExpanded(Row, Profiles.Expanded === App.Package);
-            Fragment.appendChild(Clone);
         }
-        Container.appendChild(Fragment);
         if (Index < Visible.length) {
             requestAnimationFrame(AppendChunk);
             return;
         }
-        Profiles.Dirty = false;
+        const Fragment = document.createDocumentFragment();
+        for (const Row of Rows) Fragment.appendChild(Row);
         if (Truncated) {
             const More = document.createElement('div');
             More.className = 'AppEmpty';
             More.dataset.i18n = 'Refine the search to see more';
             More.textContent = T('Refine the search to see more');
-            Container.appendChild(More);
+            Fragment.appendChild(More);
         }
+        Container.replaceChildren(Fragment);
+        Profiles.Rows = NextRows;
+        Profiles.Dirty = false;
     };
     requestAnimationFrame(AppendChunk);
 }
@@ -1712,7 +1737,7 @@ async function LoadProfiles(Force = false) {
         try { await LoadApps(); }
         catch (Err) { Log('Apps', `${Err || 'load failed'}`); }
         Profiles.LoadedAt = Profiles.Apps.length ? performance.now() : 0;
-        if (Profiles.Expanded && !Profiles.Apps.some(App => App.Package === Profiles.Expanded)) Profiles.Expanded = null;
+        if (Profiles.Expanded && !Profiles.ByPackage.has(Profiles.Expanded)) Profiles.Expanded = null;
         RenderApps();
     })().finally(() => { Profiles.Loading = null; });
     return Profiles.Loading;
