@@ -1640,38 +1640,39 @@ function RenderApps() {
         return;
     }
 
-    const Rows = new Array(Visible.length);
+    const PreviousRows = Profiles.Rows;
     const NextRows = new Map();
+    Profiles.Rows = NextRows;
+    Container.replaceChildren();
+
     let Index = 0;
     const AppendChunk = () => {
         if (Token !== AppRenderToken) return;
         const End = Math.min(Index + AppRenderChunk, Visible.length);
+        const Fragment = document.createDocumentFragment();
         for (; Index < End; Index++) {
             const App = Visible[Index];
-            const Row = Profiles.Rows.get(App.Package) || CreateAppRow(App);
+            const Row = PreviousRows.get(App.Package) || CreateAppRow(App);
             NextRows.set(App.Package, Row);
-            Rows[Index] = Row;
             SyncAppProfile(Row, Profiles.Selected.get(App.Package) || 'None');
             SetAppExpanded(Row, Profiles.Expanded === App.Package);
+            Fragment.appendChild(Row);
         }
+        Container.appendChild(Fragment);
         if (Index < Visible.length) {
             requestAnimationFrame(AppendChunk);
             return;
         }
-        const Fragment = document.createDocumentFragment();
-        for (const Row of Rows) Fragment.appendChild(Row);
         if (Truncated) {
             const More = document.createElement('div');
             More.className = 'AppEmpty';
             More.dataset.i18n = 'Refine the search to see more';
             More.textContent = T('Refine the search to see more');
-            Fragment.appendChild(More);
+            Container.appendChild(More);
         }
-        Container.replaceChildren(Fragment);
-        Profiles.Rows = NextRows;
         Profiles.Dirty = false;
     };
-    requestAnimationFrame(AppendChunk);
+    AppendChunk();
 }
 
 async function LoadBootState() {
