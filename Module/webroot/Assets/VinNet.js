@@ -288,6 +288,7 @@ function SetActivePage(ID) {
     CurrentPageID = ID; CurrentPageIndex = Index;
     RenderPages();
     SyncPageAttributes();
+    if (ID === 'Dashboard') LiveTick();
     if (!NavigationButtons) {
         NavigationButtons = document.querySelectorAll('.NavigationBar, .NavigationBarActive');
         NavigationButtonMap = new Map([...NavigationButtons].map(B => [B.dataset.page, B]));
@@ -301,7 +302,10 @@ function SetActivePage(ID) {
     UpdateNavigationIcons();
     UpdateHeader(Page[ID]);
     if (ID === 'Dashboard') { RefreshProcessID(); FetchMonitor(); }
-    if (ID === 'Tweaks') RenderTweaks(true).catch(Err => Log('Tweaks', `refresh | ${Err || 'failed'}`));
+    if (ID === 'Tweaks') {
+        if (TweaksRendered) LiveTick();
+        else RenderTweaks().catch(Err => Log('Tweaks', `refresh | ${Err || 'failed'}`));
+    }
     if (ID === 'Profiles') LoadProfiles().catch(Err => Log('Apps', `refresh | ${Err || 'failed'}`));
 }
 
@@ -546,8 +550,10 @@ async function SampleMonitor() {
 
 let LiveTickInterval = null;
 function LiveTick() {
-    FetchMonitor().catch(Err => Log('Monitor', `tick | ${Err || 'failed'}`));
-    if (CurrentPageID === 'Dashboard') RefreshProcessID().catch(Err => Log('ProcessID', `probe | ${Err || 'failed'}`));
+    if (CurrentPageID === 'Dashboard') {
+        FetchMonitor().catch(Err => Log('Monitor', `tick | ${Err || 'failed'}`));
+        RefreshProcessID().catch(Err => Log('ProcessID', `probe | ${Err || 'failed'}`));
+    }
     if (SelectDirty.size) {
         const IDs = [...SelectDirty];
         SelectDirty.clear();
@@ -959,16 +965,13 @@ function RenderTweakCards(State) {
     }
 }
 
-let TweakRenderToken = 0;
-async function RenderTweaks(Fresh = false) {
-    const Token = ++TweakRenderToken;
-    if (Fresh) {
-        await TweakQueue;
-        if (Token !== TweakRenderToken) return;
-        await LoadBootState();
-    }
+let TweaksRendered = false;
+async function RenderTweaks() {
+    if (TweaksRendered) return;
     const State = await CheckTweaks();
-    if (Token === TweakRenderToken) RenderTweakCards(State);
+    if (TweaksRendered) return;
+    RenderTweakCards(State);
+    TweaksRendered = true;
 }
 
 async function ApplyTweak(ID, Payload, Target = 'all') {
