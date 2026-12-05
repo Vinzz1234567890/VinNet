@@ -22,6 +22,7 @@
     'Info': 'Info',
     'Monitor': 'Pemantauan',
     'Environment': 'Lingkungan',
+    'Latency': 'Latensi',
     'Metadata': 'Metadata',
     'Links': 'Tautan',
     'Contributors': 'Kontributor',
