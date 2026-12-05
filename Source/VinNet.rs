@@ -1679,9 +1679,7 @@ fn daemon_pid(store: &Store) -> Option<u32> {
         return None;
     }
     if let Ok(cmdline) = fs::read(proc_dir.join("cmdline")) {
-        if String::from_utf8_lossy(&cmdline).contains("VinNet") {
-            return Some(pid);
-        }
+        return String::from_utf8_lossy(&cmdline).contains("VinNet").then_some(pid);
     }
     Some(pid)
 }
@@ -1847,12 +1845,14 @@ fn test_tweak(store: &Store, id: &str, value: &str) -> String {
     record_baseline(store, id, &prior);
 
     if let Err(error) = apply_tweak(store, id, value, "all") {
+        let _ = restore_prior(store, id, &prior);
         return format!("FAIL:{}", error);
     }
     thread::sleep(Duration::from_millis(300));
 
     if !verify_tweak(store, id, value) {
         let live = live_state(store, id).unwrap_or_else(|| "unreadable".to_string());
+        let _ = restore_prior(store, id, &prior);
         return format!("FAIL:system reports {} instead of {}", live, value);
     }
     if !store.set_pref_locked(id, value) {
@@ -1898,7 +1898,8 @@ fn cmd_pref(store: &Store, args: &[String]) {
                 return;
             }
             let result = if matches!(find_tweak(&id).map(|tweak| tweak.kind), Some(Kind::Legacy)) {
-                match legacy(store, &["test-tweak", &id, &value]) {
+                let prior = capture_prior(store, &id);
+                let output = match legacy(store, &["test-tweak", &id, &value]) {
                     Some(output) if output.status.success() => {
                         String::from_utf8_lossy(&output.stdout).trim().to_string()
                     }
@@ -1914,7 +1915,13 @@ fn cmd_pref(store: &Store, args: &[String]) {
                         )
                     }
                     None => "FAIL:shell test".to_string(),
+                };
+                if output.starts_with("FAIL") {
+                    if let Some(prior) = prior {
+                        let _ = restore_prior(store, &id, &prior);
+                    }
                 }
+                output
             } else {
                 test_tweak(store, &id, &value)
             };
