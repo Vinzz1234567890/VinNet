@@ -1916,10 +1916,8 @@ fn cmd_pref(store: &Store, args: &[String]) {
                     }
                     None => "FAIL:shell test".to_string(),
                 };
-                if output.starts_with("FAIL") {
-                    if let Some(prior) = prior {
-                        let _ = restore_prior(store, &id, &prior);
-                    }
+                if let Some(prior) = prior {
+                    let _ = restore_prior(store, &id, &prior);
                 }
                 output
             } else {
