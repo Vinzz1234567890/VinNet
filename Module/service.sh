@@ -8,10 +8,24 @@ case "$ABI" in
     *) ABI="" ;;
 esac
 BIN="$ModuleDirectory/Binaries/$ABI/VinNet"
+
+if [ "${VINNET_SHELL:-0}" != "1" ]; then
+    case "${1:-}" in
+        start | stop | status | bootstrap | profile | pref | toast | foreground | revert | tweaks | baseline | version | daemon-log)
+            [ -x "$BIN" ] || {
+                printf 'VinNet missing for ABI %s\n' "$ABI" >&2
+                exit 1
+            }
+            exec "$BIN" "$@"
+            ;;
+    esac
+fi
+
 LogPath="$Core/VinNet.log"
 LogLevel=Error
 LogBuffer=32k
 LogBufferBytes=32768
+LogBytes=0
 NL='
 '
 
@@ -74,6 +88,13 @@ LogWrite() {
     fi
     [ "$Status" -ne 0 ] || [ ! -f "$Pending" ] || rm -f "$Pending"
     rm -rf "$LogPath.lock"
+    if [ "$Status" -eq 0 ]; then
+        LogBytes=$((LogBytes + ${#Lines}))
+        if [ "$LogBytes" -gt "$LogBufferBytes" ]; then
+            LogTrim
+            LogBytes=0
+        fi
+    fi
     return "$Status"
 }
 
@@ -195,6 +216,7 @@ ReadLogBuffer() {
 
 ReadLogLevel
 ReadLogBuffer
+[ -f "$LogPath" ] && LogBytes=$(wc -c < "$LogPath" 2> /dev/null || echo 0)
 
 TxQueueLen() {
     local L=""
@@ -868,18 +890,6 @@ WebUIActive() {
     [ -n "$MTime" ] || return 1
     [ $(($1 - MTime)) -le 12 ]
 }
-
-if [ "${VINNET_SHELL:-0}" != "1" ]; then
-    case "${1:-}" in
-        start | stop | status | bootstrap | profile | pref | toast | foreground | revert | tweaks | baseline | version | daemon-log)
-            [ -x "$BIN" ] || {
-                printf 'VinNet missing for ABI %s\n' "$ABI" >&2
-                exit 1
-            }
-            exec "$BIN" "$@"
-            ;;
-    esac
-fi
 
 case "${1:-}" in
     log_level)
