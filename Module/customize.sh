@@ -1,8 +1,8 @@
 #!/system/bin/sh
-MODPATH=${MODPATH:-${0%/*}}
+ModPath=${MODPATH:-${0%/*}}
 TargetDevice="fog"
 
-Die() {
+Abort() {
     command -v abort > /dev/null 2>&1 && abort "$1"
     echo "$1" >&2
     exit 1
@@ -10,7 +10,7 @@ Die() {
 
 Print() { ui_print "- $*"; }
 
-ReportDevice() {
+DeviceIdentity() {
     Print "Checking Device Compatibility..."
     Print "Brand: $(resetprop ro.product.brand)"
     Print "Model: $(resetprop ro.product.model)"
@@ -19,65 +19,68 @@ ReportDevice() {
     Print "Architecture: $(resetprop ro.product.cpu.abi)"
 }
 
-ConfigureVendor() {
-    Device=$(resetprop ro.product.device 2> /dev/null)
-    [ -n "$Device" ] || Die "Unable to read device codename"
-    if [ "$Device" = "$TargetDevice" ]; then
-        Config="$MODPATH/system/vendor/etc/wifi/WCNSS_qcom_cfg.ini"
-        [ -f "$Config" ] && [ -s "$Config" ] || Die "Vendor Wi-Fi configuration is missing or empty"
-        Print "Device is $TargetDevice"
-    else
-        Print "Device isn't $TargetDevice"
-        Print "Delete Vendor Configuration"
-        rm -rf "$MODPATH/system" || Die "Unable to delete vendor configuration"
-        Print "Skip System Mount"
-        touch "$MODPATH/skip_mount" || Die "Unable to set skip mount flag"
-    fi
-}
-
-Overlay=org.VinNet.Toast
-
-InstallOverlay() {
-    Apk="$MODPATH/Toast/VinNetToast.apk"
-    [ -f "$Apk" ] || Die "Missing Toast/VinNetToast.apk"
-    Tmp=/data/local/tmp/VinNetToast.apk
-    rm -f "$Tmp"
-    cp -f "$Apk" "$Tmp" || Die "Unable to stage the overlay helper"
-    chmod 0644 "$Tmp" || Die "Unable to stage the overlay helper"
-    Result=$(pm install -r -g "$Tmp" 2>&1)
-    case "$Result" in
-        *Success*) ;;
-        *)
-            pm uninstall "$Overlay" > /dev/null 2>&1
-            Result=$(pm install -r -g "$Tmp" 2>&1)
-            ;;
-    esac
-    rm -f "$Tmp"
-    case "$Result" in
-        *Success*) ;;
-        *) Die "Unable to install $Overlay: $Result" ;;
-    esac
-    appops set "$Overlay" SYSTEM_ALERT_WINDOW allow 2> /dev/null
-    cmd deviceidle whitelist +"$Overlay" > /dev/null 2>&1
-}
-
-ReportDevice
-ConfigureVendor
-
-ABI=$(getprop ro.product.cpu.abi 2> /dev/null)
-case "$ABI" in
-    arm64-v8a*) ABI=arm64-v8a ;;
-    armeabi-v7a*) ABI=armeabi-v7a ;;
-    *)
-        echo "! Unsupported ABI: $ABI"
-        exit 1
-        ;;
+Architecture=$(getprop ro.product.cpu.abi 2> /dev/null)
+case "$Architecture" in
+    arm64-v8a*) Architecture=arm64-v8a ;;
+    armeabi-v7a*) Architecture=armeabi-v7a ;;
+    *) Abort "Unsupported Architecture: ${Architecture:-unknown}" ;;
 esac
 
-BIN="$MODPATH/Binaries/$ABI/VinNet"
-[ -f "$BIN" ] || Die "Missing Binaries/$ABI/VinNet"
+Binary="$ModPath/Binaries/$Architecture/VinNet"
+Toast=org.VinNet.Toast
+APK="$ModPath/Toast/VinNetToast.apk"
 
-chmod 0755 "$MODPATH/service.sh"
+VerifyZIP() {
+    [ -f "$Binary" ] || Abort "Missing Binaries/$Architecture/VinNet"
+    [ -f "$ModPath/service.sh" ] || Abort "Missing service.sh"
+    [ -f "$APK" ] || Abort "Missing Toast/VinNetToast.apk"
+}
+
+LinkVendor() {
+    Device=$(resetprop ro.product.device 2> /dev/null)
+    [ -n "$Device" ] || Abort "Unable to read device codename"
+    if [ "$Device" = "$TargetDevice" ]; then
+        Vendor="$ModPath/system/vendor/etc/wifi/WCNSS_qcom_cfg.ini"
+        [ -f "$Vendor" ] && [ -s "$Vendor" ] || Abort "Vendor Wi-Fi configuration is missing or empty"
+        Print "Device is $TargetDevice, linking vendor configuration"
+        return
+    fi
+    Print "Device isn't $TargetDevice, skipping vendor configuration"
+    rm -rf "$ModPath/system" || Abort "Unable to delete vendor configuration"
+    touch "$ModPath/skip_mount" || Abort "Unable to set skip_mount flag"
+    Print "Skipping system mount"
+}
+
+InstallToast() {
+    Temporary=/data/local/tmp/VinNetToast.apk
+    rm -f "$Temporary"
+    cp -f "$APK" "$Temporary" || Abort "Unable to inflating $Toast"
+    chmod 0644 "$Temporary" || {
+        rm -f "$Temporary"
+        Abort "Unable to set permissions on $Toast"
+    }
+    Result=$(pm install -r -g "$Temporary" 2>&1)
+    case "$Result" in
+        *Success*) ;;
+        *INSTALL_FAILED_UPDATE_INCOMPATIBLE* | *INSTALL_FAILED_VERSION_DOWNGRADE* | *INSTALL_FAILED_ALREADY_EXISTS*)
+            pm uninstall "$Toast" > /dev/null 2>&1
+            Result=$(pm install -r -g "$Temporary" 2>&1)
+            ;;
+    esac
+    rm -f "$Temporary"
+    case "$Result" in
+        *Success*) ;;
+        *) Abort "Unable to install $Toast: ${Result:-PackageManager returned nothing}" ;;
+    esac
+    [ -n "$(pm path "$Toast" 2> /dev/null)" ] || Abort "Installed $Toast but PackageManager does not list it"
+    appops set "$Toast" SYSTEM_ALERT_WINDOW allow 2> /dev/null
+    cmd deviceidle whitelist +"$Toast" > /dev/null 2>&1
+}
+
+DeviceIdentity
+VerifyZIP
+chmod 0755 "$ModPath/service.sh" "$Binary" || Abort "Unable to set permissions on service.sh and $Binary"
+LinkVendor
 
 Print "Installing Daemon and Toast"
-InstallOverlay
+InstallToast
