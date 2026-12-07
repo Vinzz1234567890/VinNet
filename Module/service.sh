@@ -151,7 +151,9 @@ SaveTweak() {
         {
             for (I = 2; I <= NF; I += 4) {
                 K = $I
-                if (K == Key || (Key == "QDISC:all" && K ~ /^QDISC:/)) continue
+                if (K == Key) continue
+                if (Key == "Pref:QDISC" && (K ~ /^Pref:QDISC:/ || K ~ /^QDISC:/)) continue
+                if (Key == "QDISC:all" && K ~ /^QDISC:/) continue
                 if (!(K in Seen)) { Keys[++N] = K; Seen[K] = 1 }
                 Values[K] = $(I + 2)
             }
@@ -530,10 +532,10 @@ ApplyLowLatency() {
 }
 
 ApplyTweak() {
-    local Output Live SaveFailed=0
+    local Output Live SaveFailed=0 QDISCKey
     case "$1:$2" in
         "Wi-Fi Force Low Latency Mode:ON" | "Wi-Fi Force Low Latency Mode:OFF")
-            SaveTweak "$1" "$2" || {
+            SaveTweak "Pref:$1" "$2" || {
                 Log TweakSave "$1 : $2 | apply skipped, intent not persisted"
                 return 1
             }
@@ -545,8 +547,13 @@ ApplyTweak() {
             ;;
         *)
             if [ "$1" = "QDISC" ]; then
-                SaveTweak "QDISC:${3:-all}" "$2" || {
-                    Log TweakSave "QDISC:${3:-all} : $2 | apply skipped, intent not persisted"
+                if [ "${3:-all}" = "all" ]; then
+                    QDISCKey="Pref:QDISC"
+                else
+                    QDISCKey="Pref:QDISC:$3"
+                fi
+                SaveTweak "$QDISCKey" "$2" || {
+                    Log TweakSave "$QDISCKey : $2 | apply skipped, intent not persisted"
                     return 1
                 }
                 if [ -n "$VINNET_TEST_SYNC" ]; then
@@ -569,7 +576,7 @@ ApplyTweak() {
                     return 1
                 }
                 Log Apply "$1 : $2" Info
-                SaveTweak "$1" "$2" || SaveFailed=1
+                SaveTweak "Pref:$1" "$2" || SaveFailed=1
             fi
             ;;
     esac
@@ -643,21 +650,11 @@ NormalizeTestValue() {
 }
 
 CheckTweak() {
-    local ID="$1" Output Live="" Desired="" Try=0
+    local ID="$1" Output Live="" Desired=""
     [ "$ID" != "QDISC" ] || {
         CheckQDISC
         return
     }
-    case "$ID" in
-        "NetDev Max Backlog" | "NetDev Budget + Budget Usecs")
-            Output=$(ReadPref "$ID")
-            [ -n "$Output" ] || Output=$(LiveTweak "$ID") || return
-            [ -n "$Output" ] || return 0
-            Log Check "$ID | saved $Output" Debug
-            printf '%s\n' "$Output"
-            return
-            ;;
-    esac
     Output=$(LiveTweak "$ID") || return
     [ -n "$Output" ] || return 0
     case "$ID" in
@@ -665,28 +662,6 @@ CheckTweak() {
         *)
             Live=$(TweakState "$ID" "$Output") || return
             Desired=$(ReadPref "$ID")
-            case "$Desired" in
-                ON | OFF)
-                    if [ "$Live" != "$Desired" ]; then
-                        Log Check "$ID | live $Live, desired $Desired, re-applying" Debug
-                        RunTweak "$ID" "$Desired" || Log RestoreFail "$ID : $Desired re-apply failed"
-                        Try=0
-                        while :; do
-                            sleep 0.2
-                            Output=$(LiveTweak "$ID") || return
-                            Live=$(TweakState "$ID" "$Output")
-                            [ "$Live" = "$Desired" ] && break
-                            Try=$((Try + 1))
-                            [ "$Try" -lt 10 ] || break
-                        done
-                        if [ "$Live" = "$Desired" ]; then
-                            Log Apply "$ID : $Desired | re-applied by check" Info
-                        else
-                            Log RestoreFail "$ID : $Desired | system still reports $Live"
-                        fi
-                    fi
-                    ;;
-            esac
             ;;
     esac
     LogAllows Debug && Log Check "$ID | live ${Live:-$(TweakState "$ID" "$Output")}${Desired:+, desired $Desired}" Debug
@@ -694,7 +669,7 @@ CheckTweak() {
 }
 
 CheckQDISC() {
-    local Output D Current Desired Changed=0
+    local Output D Current Desired
     Output=$(ListQDISC) || return
     [ -n "$Output" ] || return 0
     while read -r D Current; do
@@ -704,49 +679,12 @@ CheckQDISC() {
         [ -n "$Desired" ] || Desired=$(ReadPref QDISC)
         [ -n "$Desired" ] || continue
         case "$Current" in none | unknown) continue ;; esac
-        if [ "$Current" != "$Desired" ]; then
-            Log Check "QDISC:$D | live $Current, desired $Desired, re-applying" Debug
-            RunTweak QDISC "$Desired" "$D" > /dev/null || Log RestoreFail "QDISC:$D : $Desired re-apply failed"
-            Changed=1
-        fi
+        Log Check "QDISC:$D | live $Current, desired $Desired" Debug
     done << EOF
 $Output
 EOF
-    if [ "$Changed" -eq 1 ]; then
-        Output=$(ListQDISC) || return
-    fi
     Log Check "QDISC | live $Output" Debug
     printf '%s\n' "$Output"
-}
-
-RestoreTweaks() {
-    local Key Value Target
-    for Key in "IP Reach Disconnect" "Wi-Fi Force Low Latency Mode" "TCP Slow Start After Idle"; do
-        Value=$(ReadPref "$Key")
-        case "$Value" in
-            ON | OFF)
-                if RunTweak "$Key" "$Value"; then
-                    Log Apply "$Key : $Value | boot restore" Info
-                else
-                    Log RestoreFail "$Key : $Value | boot restore failed"
-                fi
-                ;;
-        esac
-    done
-
-    Value=$(ReadPref "QDISC:all")
-    [ -n "$Value" ] || Value=$(ReadPref QDISC)
-    [ -z "$Value" ] || RunTweak QDISC "$Value" all || Log RestoreFail "QDISC:all : $Value | boot restore failed"
-    [ -f "$Tweaks" ] || return 0
-    awk -F'"' '{ for (I = 2; I <= NF; I += 4) print $I "=" $(I + 2) }' "$Tweaks" 2> /dev/null | while IFS='=' read -r Key Value; do
-        case "$Key" in
-            QDISC:*)
-                Target=${Key#QDISC:}
-                [ "$Target" = "all" ] && continue
-                RunTweak QDISC "$Value" "$Target" || Log RestoreFail "$Key : $Value | boot restore failed"
-                ;;
-        esac
-    done
 }
 
 Diagnose() {
@@ -838,6 +776,19 @@ Environment() {
     }
 }
 
+JsonText() {
+    printf '%s' "$1" | tr -d '\r' | tr '\t' ' ' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+
+DataHead=""
+
+DataPrepare() {
+    DataHead=$(printf '"ID":"%s","Name":"%s","Version":"%s","VersionCode":"%s","Author":"%s","Description":"%s","Brand":"%s","Model":"%s","Android":"%s","Kernel":"%s","Architecture":"%s","Root":"%s"' \
+        "$(JsonText "$MetaID")" "$(JsonText "$MetaName")" "$(JsonText "$MetaVersion")" "$(JsonText "$MetaVersionCode")" \
+        "$(JsonText "$MetaAuthor")" "$(JsonText "$MetaDescription")" "$(JsonText "$Brand")" "$(JsonText "$Model")" \
+        "$(JsonText "$Android")" "$(JsonText "$Kernel")" "$(JsonText "$ABI")" "$(JsonText "$EnvRoot")")
+}
+
 DataWrite() {
     local Metrics
     if [ "$MonitorLatency" = "—" ]; then
@@ -845,9 +796,8 @@ DataWrite() {
     else
         Metrics=$(printf '"Latency":%s,"Jitter":%s,"Loss":%s,"Timestamp":%s' "$MonitorLatency" "$MonitorJitter" "$MonitorLoss" "$MonitorTimestamp")
     fi
-    Write "$Data" "$(printf '{"ID":"%s","Name":"%s","Version":"%s","VersionCode":"%s","Author":"%s","Description":"%s","Brand":"%s","Model":"%s","Android":"%s","Kernel":"%s","Architecture":"%s","Root":"%s",%s}\n' \
-        "$MetaID" "$MetaName" "$MetaVersion" "$MetaVersionCode" "$MetaAuthor" "$MetaDescription" \
-        "$Brand" "$Model" "$Android" "$Kernel" "$ABI" "$EnvRoot" "$Metrics")"
+    [ -n "$DataHead" ] || DataPrepare
+    Write "$Data" "$(printf '{%s,%s}\n' "$DataHead" "$Metrics")"
 }
 
 LastLatency="x" LastJitter="x" LastLoss="x" LastMonitorWrite=0 FailCount=0 LossBits=""
@@ -1013,6 +963,48 @@ case "${1:-}" in
         ApplyTweak "$@"
         exit
         ;;
+    save)
+        shift
+        ID="${1:-}"
+        VALUE="${2:-}"
+        TARGET="${3:-all}"
+        if [ -z "$ID" ] || [ -z "$VALUE" ]; then
+            printf 'FAIL:invalid request\n'
+            exit 1
+        fi
+        case "$ID" in
+            QDISC)
+                QDISCSpec "$VALUE" > /dev/null || {
+                    printf 'FAIL:unsupported value\n'
+                    exit 1
+                }
+                if [ "$TARGET" = "all" ]; then
+                    Key="Pref:QDISC"
+                else
+                    Key="Pref:QDISC:$TARGET"
+                fi
+                SaveTweak "$Key" "$VALUE" || {
+                    printf 'FAIL:save\n'
+                    exit 1
+                }
+                ;;
+            *)
+                "$BIN" pref set "$ID" "$VALUE" > /dev/null 2>&1 || {
+                    printf 'FAIL:invalid request\n'
+                    exit 1
+                }
+                ;;
+        esac
+        Active=$("$BIN" state 2> /dev/null | sed -n 's/^profile=//p')
+        Class=$("$BIN" tweaks 2> /dev/null | awk -F= -v Key="$ID" '$1 == Key { print $2; exit }')
+        if [ -n "$Active" ] && [ "$Active" = "$Class" ]; then
+            ApplyTweak "$ID" "$VALUE" "$TARGET" || Log TweakFail "$ID : $VALUE | saved, immediate apply failed"
+        else
+            Log Apply "$ID : $VALUE | saved, ${Class:-no profile} inactive" Debug
+        fi
+        printf 'OK\n'
+        exit
+        ;;
     raw)
         shift
         RunTweak "$@"
@@ -1112,6 +1104,9 @@ case "${1:-}" in
                 ;;
         esac
         printf 'STATUS:%s\n' "$BootStatus"
+        "$BIN" state 2> /dev/null | while IFS='=' read -r Key Value; do
+            case "$Key" in package | profile | applied) printf 'STATE:%s=%s\n' "$Key" "$Value" ;; esac
+        done
         printf 'SETTING:language=%s\n' "$(ReadTweak Language)"
         printf 'SETTING:theme=%s\n' "$(ReadTweak Theme)"
         printf 'SETTING:log_level=%s\n' "$(ReadTweak LogLevel)"
@@ -1157,10 +1152,6 @@ case "${1:-}" in
         ProbeQDISC
         exit
         ;;
-    restore)
-        RestoreTweaks
-        exit
-        ;;
     uplink)
         case "${2:-}" in
             '' | *[!0-9]*) exit 1 ;;
@@ -1196,7 +1187,6 @@ fi
 
 cp -f "$ModuleDirectory/service.sh" "$Core/service.sh" 2> /dev/null
 "$BIN" start > /dev/null 2>&1
-RestoreTweaks
 Metadata
 Environment
 DataWrite
