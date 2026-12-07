@@ -8,7 +8,6 @@ case "$ABI" in
     *) ABI="" ;;
 esac
 BIN="$ModuleDirectory/Binaries/$ABI/VinNet"
-[ -f "$BIN" ] && chmod 0755 "$BIN" 2> /dev/null
 LogPath="$Core/VinNet.log"
 LogLevel=Error
 LogBuffer=32k
