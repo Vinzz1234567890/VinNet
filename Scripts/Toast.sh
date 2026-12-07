@@ -24,7 +24,7 @@ fi
 python -c 'import shutil, sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$out_clean"
 mkdir -p "$OUT/Classes" "$OUT/Dex" "$OUT/Assets" "$OUT/Res/drawable" "$ROOT/Build" "$(dirname "$APK")"
 cp "$ROOT/Module/webroot/Assets/VinNetBanner1.webp" "$OUT/Assets/Banner.webp"
-python "$ROOT/Scripts/Icon.py" "$ROOT/Module/webroot/Assets/VinNetBanner1.webp" "$OUT/Res/drawable/icon.webp"
+python "$ROOT/Scripts/Icon.py" "$ROOT/Module/webroot/Assets/VinNetBanner1.webp" "$OUT/Res/drawable/Icon.webp"
 "$BT/aapt2.exe" compile --dir "$OUT/Res" -o "$OUT/Resources.zip"
 
 "$BT/aapt2.exe" link \
