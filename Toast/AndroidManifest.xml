@@ -6,7 +6,7 @@
 
     <application
         android:label="VinNet Toast"
-        android:icon="@drawable/icon"
+        android:icon="@drawable/Icon"
         android:allowBackup="false"
         android:hasCode="true">
 
