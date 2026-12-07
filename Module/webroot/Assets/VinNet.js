@@ -165,8 +165,8 @@ function LoadStrings(Name) {
     const Loading = new Promise(Resolve => {
         const Script = document.createElement('script');
         Script.src = Entry.File;
-        Script.onload = () => Resolve(Boolean(Strings[Name]));
-        Script.onerror = () => { Log('Language', `${Entry.File} | load failed`); Resolve(false); };
+        Script.onload = () => { if (!Strings[Name]) StringsLoading.delete(Name); Resolve(Boolean(Strings[Name])); };
+        Script.onerror = () => { StringsLoading.delete(Name); Log('Language', `${Entry.File} | load failed`); Resolve(false); };
         document.head.appendChild(Script);
     });
     StringsLoading.set(Name, Loading);
@@ -250,6 +250,35 @@ function RenderPages() {
     PagesElement.style.setProperty('--page-drag', `${DragOffset}px`);
 }
 
+const PageSlideMs = 400;
+const WebUIElement = document.getElementById('WebUI');
+let PageSlideTimer = 0, PageWorkTimer = 0;
+
+function SetPageMoving(Moving) {
+    WebUIElement.classList.toggle('PageMoving', Moving);
+}
+
+function SlidePages(From, To) {
+    const Children = PagesElement.children;
+    if (Children[From]) Children[From].dataset.slide = '';
+    if (Children[To]) Children[To].dataset.slide = '';
+    SetPageMoving(true);
+    clearTimeout(PageSlideTimer);
+    PageSlideTimer = setTimeout(() => {
+        PageSlideTimer = 0;
+        for (const Child of PagesElement.children) delete Child.dataset.slide;
+        SetPageMoving(false);
+    }, PageSlideMs + 20);
+}
+
+function DeferPageWork(ID, Run) {
+    clearTimeout(PageWorkTimer);
+    PageWorkTimer = setTimeout(() => {
+        PageWorkTimer = 0;
+        if (CurrentPageID === ID) Run();
+    }, PageSlideMs + 20);
+}
+
 function SyncPageAttributes() {
     Array.from(PagesElement.children).forEach((Child, I) => {
         const Active = I === CurrentPageIndex;
@@ -296,10 +325,11 @@ function UpdateHeader(Meta) {
 function SetActivePage(ID) {
     const Index = PageList.indexOf(ID);
     if (Index === -1 || ID === CurrentPageID) return;
+    const PreviousIndex = CurrentPageIndex;
     CurrentPageID = ID; CurrentPageIndex = Index;
+    SlidePages(PreviousIndex, Index);
     RenderPages();
     SyncPageAttributes();
-    if (ID === 'Dashboard') LiveTick();
     if (!NavigationButtons) {
         NavigationButtons = document.querySelectorAll('.NavigationBar, .NavigationBarActive');
         NavigationButtonMap = new Map([...NavigationButtons].map(B => [B.dataset.page, B]));
@@ -312,12 +342,16 @@ function SetActivePage(ID) {
     });
     UpdateNavigationIcons();
     UpdateHeader(Page[ID]);
-    if (ID === 'Dashboard') { RefreshProcessID(); FetchMonitor(); }
+    if (ID === 'Dashboard') DeferPageWork('Dashboard', LiveTick);
     if (ID === 'Tweaks') {
         if (TweaksRendered) LiveTick();
         else RenderTweaks().catch(Err => Log('Tweaks', `refresh | ${Err || 'failed'}`));
     }
-    if (ID === 'Profiles') LoadProfiles().catch(Err => Log('Apps', `refresh | ${Err || 'failed'}`));
+    if (ID === 'Profiles') DeferPageWork('Profiles', () => LoadProfiles().catch(Err => Log('Apps', `refresh | ${Err || 'failed'}`)));
+    if (ID === 'Info' && !InfoLoaded && !InfoRetried) {
+        InfoRetried = true;
+        LoadInfo().catch(Err => Log('Info', `refresh | ${Err || 'failed'}`));
+    }
 }
 
 function CommitTargetIndex() {
@@ -371,6 +405,7 @@ function MoveGesture(X, Y, Event, OnAxisLock) {
         }
         GestureAxis = 'x';
         GestureStartX = X;
+        SetPageMoving(true);
         if (OnAxisLock) try { OnAxisLock(); } catch { }
     }
     if (GestureAxis !== 'x') return;
@@ -398,7 +433,10 @@ function EndGesture(Commit, Element) {
         Element.releasePointerCapture(GesturePointerID);
     }
     if (DragFrameID) { cancelAnimationFrame(DragFrameID); DragFrameID = 0; DragOffset = PendingOffset; }
-    if (Commit && GestureAxis === 'x') SetActivePage(PageList[CommitTargetIndex()]);
+    if (Commit && GestureAxis === 'x') {
+        SetActivePage(PageList[CommitTargetIndex()]);
+        if (!PageSlideTimer) SetPageMoving(false);
+    } else SetPageMoving(false);
     ResetGesture();
     RenderPages();
 }
@@ -439,11 +477,6 @@ function SetupGestureListeners() {
         if (Button?.dataset.page) Navigation(Button.dataset.page);
     });
 
-    document.getElementById('Navigation').addEventListener('keydown', E => {
-        if (E.key !== 'Enter' && E.key !== ' ') return;
-        const Button = E.target.closest('.NavigationBar, .NavigationBarActive');
-        if (Button?.dataset.page) { E.preventDefault(); Navigation(Button.dataset.page); }
-    });
 }
 
 const Environment = [
@@ -458,12 +491,20 @@ const Vendor = [
     ['Vendor', 'Vendor', '[ "$(resetprop ro.product.device)" = "fog" ] && { grep -q "VinNet" /vendor/etc/wifi/WCNSS_qcom_cfg.ini 2>/dev/null && echo Mounted || echo Unmounted; } || echo "Unsupported"'],
 ];
 
-async function LoadInfo() {
+let InfoLoaded = false, InfoRetried = false, InfoRequest = null;
+
+function LoadInfo() {
+    if (!InfoRequest) InfoRequest = LoadInfoData().finally(() => { InfoRequest = null; });
+    return InfoRequest;
+}
+
+async function LoadInfoData() {
     let Data = await FetchData();
     for (let Retry = 0; !Data && Retry < 2; Retry++) {
         await new Promise(Resolve => setTimeout(Resolve, 1000));
         Data = await FetchData();
     }
+    if (Data) InfoLoaded = true;
     requestAnimationFrame(() => {
         RenderEnvironment(Data);
         RenderMetadata(Data);
@@ -670,6 +711,7 @@ let TweakQueue = Promise.resolve();
 let CurrentUnsupported = new Set();
 const Preferences = new Map();
 const BootLiveState = new Map();
+const RuntimeState = { profile: '', package: '', applied: '' };
 const BootSettings = new Map();
 let BootStatus = null;
 const SelectDevMaps = new Map(), SelectIfaces = new Map(), SelectChoices = new Map();
@@ -776,9 +818,10 @@ async function RefreshSelect(ID) {
     SelectRefreshing.add(ID);
     try {
         const Tweak = Tweaks[ID];
-        const DevMap = Tweak.Plain
+        const LiveMap = Tweak.Plain
             ? { all: (await exec(Tweak.CheckCommand)).trim() }
             : ParseSelectOutput(ID, await exec(Tweak.CheckCommand));
+        const DevMap = MergeSelectPrefs(ID, Tweak, LiveMap);
         SelectDevMaps.set(ID, DevMap);
         const Element = document.getElementById('Tweak-' + ID);
         if (Element) UpdateSelectDisplay(Element, Tweak, DevMap[Element.dataset.target || 'all'] || '—');
@@ -845,13 +888,58 @@ async function CheckTweaks() {
     return { LiveState, Unsupported, SelectOptions };
 }
 
+function MergeSelectPrefs(ID, Tweak, LiveMap) {
+    const Map = { ...(LiveMap || {}) };
+    if (!Tweak.HasInterfaces) {
+        const Stored = Preferences.get(ID);
+        if (typeof Stored === 'string' && Stored) Map.all = Stored;
+        return Map;
+    }
+    const Stored = Preferences.get(ID);
+    let Found = false;
+    if (typeof Stored === 'string' && Stored) {
+        for (const Key of Object.keys(Map)) if (Key !== 'all') Map[Key] = Stored;
+        Found = true;
+    }
+    for (const [Key, Value] of Preferences) {
+        if (!Key.startsWith(ID + ':') || typeof Value !== 'string' || !Value) continue;
+        const Dev = Key.slice(ID.length + 1);
+        if (!Dev) continue;
+        Map[Dev] = Value;
+        Found = true;
+    }
+    if (Found) {
+        const Computed = ComputeAll(ID, Map);
+        Map.all = Computed || (typeof Stored === 'string' && Stored ? Stored : Map.all || '');
+    }
+    return Map;
+}
+
+function RecordSelectPreference(ID, Tweak, Value, Target) {
+    if (Tweak.HasInterfaces && Target !== 'all') {
+        Preferences.set(`${ID}:${Target}`, Value);
+        return;
+    }
+    for (const Key of [...Preferences.keys()]) if (Key.startsWith(ID + ':')) Preferences.delete(Key);
+    Preferences.set(ID, Value);
+}
+
 function MergeDisplayState(LiveState) {
-    const Display = new Map(LiveState);
+    const Display = new Map();
+    for (const [ID, Tweak] of Object.entries(Tweaks)) {
+        if (Tweak.Type !== 'select') continue;
+        const Live = LiveState.get(ID);
+        Display.set(ID, MergeSelectPrefs(ID, Tweak, Live && typeof Live === 'object' ? Live : {}));
+    }
+    for (const [ID, Value] of LiveState) {
+        const Tweak = Tweaks[ID];
+        if (Tweak && Tweak.Type === 'select') continue;
+        Display.set(ID, Value);
+    }
     for (const [ID, Value] of Preferences) {
         const Tweak = Tweaks[ID];
-        if (!Tweak || Tweak.Type !== 'select' || typeof Value !== 'string') continue;
-        if (Tweak.HasInterfaces && Display.has(ID)) continue;
-        Display.set(ID, { all: Value });
+        if (!Tweak || Tweak.Type === 'select' || Tweak.Type === 'group' || typeof Value !== 'string') continue;
+        if (Value === 'ON' || Value === 'OFF') Display.set(ID, Value === 'ON');
     }
     return Display;
 }
@@ -987,6 +1075,34 @@ function RenderTweakCards(State) {
     }
 }
 
+function RenderTweaksDebug() {
+    if (LogLevel !== 'Debug') return;
+    const Page = document.getElementById('PageTweaks');
+    if (!Page || Page.querySelector('.TweakDebug')) return;
+    const Card = document.createElement('div');
+    Card.className = 'Card TweakDebug';
+    const Head = document.createElement('div');
+    Head.className = 'TweakDescription';
+    Head.style.fontFamily = 'ui-monospace, monospace';
+    Head.textContent = `debug | profile ${RuntimeState.profile || '—'} | ${RuntimeState.package || '—'} | applied ${RuntimeState.applied || '0'}`;
+    Card.appendChild(Head);
+    for (const [ID, Tweak] of Object.entries(Tweaks)) {
+        if (!Tweak.CheckCommand) continue;
+        const Row = document.createElement('div');
+        Row.style.cssText = 'display:flex;justify-content:space-between;gap:8px;padding:4px 0;font:11px/1.5 ui-monospace,monospace';
+        const Name = document.createElement('span');
+        Name.textContent = ID;
+        const Value = document.createElement('span');
+        Value.style.textAlign = 'right';
+        const Pref = [...Preferences].filter(([Key]) => Key === ID || Key.startsWith(ID + ':')).map(([Key, Item]) => Key === ID ? Item : `${Key.slice(ID.length + 1)}=${Item}`).join(' ') || '—';
+        const Live = String(BootLiveState.get(ID) ?? '—').replace(/\n/g, ', ');
+        Value.textContent = `pref ${Pref} | live ${Live}`;
+        Row.append(Name, Value);
+        Card.appendChild(Row);
+    }
+    Page.prepend(Card);
+}
+
 let TweaksRendered = false;
 let TweaksLoading = null;
 function RenderTweaks() {
@@ -1014,8 +1130,8 @@ async function ApplyTweak(ID, Payload, Target = 'all') {
     PendingApplies.add(ID);
 
     const Value = IsSelect ? Payload : (Payload ? 'ON' : 'OFF');
-    const UseTest = TestableTweaks.has(ID) && !(IsSelect && !Tweak.Plain && Target !== 'all');
-    const PreviousPreference = Preferences.has(ID) ? Preferences.get(ID) : undefined;
+    const PerInterface = IsSelect && !Tweak.Plain && Target !== 'all';
+    const PreviousPreferences = new Map([...Preferences].filter(([Key]) => Key === ID || Key.startsWith(ID + ':')));
     let PrevDevMap = null;
     if (IsSelect) {
         const DevMap = SelectDevMaps.get(ID) || {};
@@ -1033,11 +1149,14 @@ async function ApplyTweak(ID, Payload, Target = 'all') {
 
     const Command = Tweak.ONCommand
         ? (Payload ? Tweak.ONCommand : Tweak.OFFCommand)
-        : UseTest
-            ? `sh ${Service} pref test '${ID}' '${Value}'`
-            : `sh ${Service} apply '${ID}' '${Value}' '${Target}'`;
+        : PerInterface
+            ? `sh ${Service} apply '${ID}' '${Value}' '${Target}'`
+            : `sh ${Service} save '${ID}' '${Value}' '${Target}'`;
 
-    if (UseTest) Preferences.set(ID, Value);
+    if (!Tweak.ONCommand) {
+        if (IsSelect) RecordSelectPreference(ID, Tweak, Value, Target);
+        else Preferences.set(ID, Value);
+    }
     BootLiveState.delete(ID);
     if (Tweak.ONCommand) Log('Apply', `${ID} : ${Payload ? 'ON' : 'OFF'}`, 'Info');
     const TargetLabel = Target === 'all' ? T('All') : Target;
@@ -1066,8 +1185,8 @@ async function ApplyTweak(ID, Payload, Target = 'all') {
             } else {
                 Element.checked = !Payload;
             }
-            if (PreviousPreference === undefined) Preferences.delete(ID);
-            else Preferences.set(ID, PreviousPreference);
+            for (const Key of [...Preferences.keys()]) if (Key === ID || Key.startsWith(ID + ':')) Preferences.delete(Key);
+            for (const [Key, Stored] of PreviousPreferences) Preferences.set(Key, Stored);
             Toast(T('Unable to apply tweak'));
         } finally {
             PendingApplies.delete(ID);
@@ -1233,6 +1352,7 @@ async function ApplyLanguageSetting(Name) {
         UpdateHeader(Page[CurrentPageID]);
         RefreshWarnings();
         RelocalizeTweakSelects();
+        RelocalizeAppRows();
         Toast(`${T('Language')} > ${LanguageLabel(Name)}`);
     } catch (Err) {
         Log('Language', `${Name} | ${Err || 'save failed'}`);
@@ -1249,6 +1369,7 @@ async function LoadLanguage() {
         try { Saved = await exec(`sh ${Service} language`); }
         catch (Err) { Log('Language', `read | ${Err || 'failed'}`); }
     }
+    if (Saved === 'Indonesia') Saved = 'Indonesian';
     if (LanguageNames.includes(Saved)) SetLanguage(Saved);
     else {
         const Detected = DetectLanguage();
@@ -1425,21 +1546,20 @@ function RenderRows(ContainerID, Rows) {
 
 const Profiles = {
     Apps: [], ByPackage: new Map(), Rows: new Map(), LoadedAt: 0, Loading: null, Query: '', Filter: 'user',
-    Expanded: null, Selected: new Map(), Committed: new Map(), Tokens: new Map(),
+    Expanded: null, Selected: new Map(), Tokens: new Map(), Busy: false, Epoch: 0,
 };
 let ProfileQueue = Promise.resolve();
 const AppCacheMs = 60000;
 const AppCollator = new Intl.Collator(undefined, { sensitivity: 'base' });
+const TransientPackages = new Set([
+    'com.android.systemui',
+    'com.android.permissioncontroller',
+    'com.google.android.permissioncontroller',
+    'com.android.inputmethod.latin',
+]);
 const AppRowTemplate = document.getElementById('AppRowTemplate');
 let AppSearchTimer = 0;
 let AppRenderToken = 0;
-
-const TestableTweaks = new Set([
-    'IP Reach Disconnect', 'QDISC', 'Wi-Fi Force Low Latency Mode',
-    'Network Avoid Bad Wi-Fi & Mobile Data Always ON', 'BLE Scan Always Enabled',
-    'Wi-Fi Scan Throttle', 'NetDev Max Backlog', 'NetDev Budget + Budget Usecs',
-    'TCP Slow Start After Idle',
-]);
 
 function ParseJSON(Text) {
     try { return JSON.parse(Text); } catch { return null; }
@@ -1458,22 +1578,23 @@ async function LoadApps() {
     if (!Names && typeof K.listAllPackages === 'function') {
         try { Names = ParseJSON(K.listAllPackages()); } catch (Err) { Log('Apps', `listAllPackages | ${Err || 'failed'}`); }
     }
+    if (Names != null && !Array.isArray(Names)) Names = null;
     const Bridge = Array.isArray(Names) && Names.length > 0;
     if (!Bridge) {
         if (typeof K.exec !== 'function') {
             Profiles.Apps = [];
             Profiles.ByPackage.clear();
-            Profiles.Rows.clear();
+            PruneAppRows();
             return;
         }
         const Out = await exec('pm list packages').catch(Err => { Log('Apps', `pm list | ${Err || 'failed'}`); return ''; });
         Names = PackageNames(Out);
     }
-    Names = [...new Set(Names || [])];
+    Names = [...new Set((Names || []).filter(Name => typeof Name === 'string' && Name.includes('.')))];
     if (!Names.length) {
         Profiles.Apps = [];
         Profiles.ByPackage.clear();
-        Profiles.Rows.clear();
+        PruneAppRows();
         Log('Apps', 'no packages reported', 'Debug');
         return;
     }
@@ -1512,11 +1633,12 @@ async function LoadApps() {
             SearchPackage: Package.toLowerCase(),
             System,
             Icon: Bridge ? `ksu://icon/${Package}` : '',
+            Settable: !TransientPackages.has(Package),
         };
     }).sort((A, B) => AppCollator.compare(A.Label, B.Label));
     Profiles.ByPackage.clear();
-    Profiles.Rows.clear();
     for (const App of Profiles.Apps) Profiles.ByPackage.set(App.Package, App);
+    PruneAppRows();
     Log('Apps', `${Profiles.Apps.length} apps of ${Names.length} from ${Bridge ? 'manager' : 'pm'}`, 'Debug');
 }
 
@@ -1526,7 +1648,7 @@ function SyncAppProfile(Row, Choice) {
     Row.dataset.choice = Active;
     const Badge = Row.querySelector('.AppBadge');
     if (Badge) {
-        const Show = Active !== 'None';
+        const Show = Active !== 'None' && Row.dataset.settable !== 'false';
         Badge.hidden = !Show;
         if (Show) Badge.dataset.i18n = Active;
         else delete Badge.dataset.i18n;
@@ -1545,30 +1667,19 @@ function AppRowFor(Package) {
     return Profiles.Rows.get(Package) || null;
 }
 
-function SyncProfileRows(Package, Choice) {
-    const Row = AppRowFor(Package);
-    if (Row) SyncAppProfile(Row, Choice);
-    MoveAppRow(Package);
+function PruneAppRows() {
+    for (const [Package, Row] of Profiles.Rows) {
+        if (Profiles.ByPackage.has(Package)) continue;
+        Row.remove();
+        Profiles.Rows.delete(Package);
+    }
 }
 
-function MoveAppRow(Package) {
+function SyncProfileRows(Package) {
     const Row = AppRowFor(Package);
-    const List = document.getElementById('AppList');
-    if (!Row || !List || !Row.isConnected) return;
-    const Pinned = AppHasProfile(Package);
-    const Label = Profiles.ByPackage.get(Package)?.Label || Package;
-    let Target = null;
-    for (const Other of List.querySelectorAll('.AppRow')) {
-        if (Other === Row) continue;
-        const OtherPinned = AppHasProfile(Other.dataset.package);
-        if (OtherPinned !== Pinned) {
-            if (Pinned) { Target = Other; break; }
-            continue;
-        }
-        const OtherLabel = Profiles.ByPackage.get(Other.dataset.package)?.Label || Other.dataset.package;
-        if (AppCollator.compare(Label, OtherLabel) < 0) { Target = Other; break; }
-    }
-    List.insertBefore(Row, Target || List.querySelector('.AppEmpty'));
+    const Focused = Row && Row.contains(document.activeElement) ? document.activeElement : null;
+    RenderApps();
+    if (Focused && Focused.isConnected) Focused.focus({ preventScroll: true });
 }
 
 function SetProfileBusy(Package, Busy) {
@@ -1592,28 +1703,27 @@ function CommitProfile(Package, Profile) {
     if (Active === Profile) return;
     if (Profile === 'None') Profiles.Selected.delete(Package);
     else Profiles.Selected.set(Package, Profile);
-    SyncProfileRows(Package, Profile);
-    Toast(`${AppLabelFor(Package)} > ${Profile === 'None' ? 'None' : T(Profile)}`);
+    SyncProfileRows(Package);
 
     const Token = (Profiles.Tokens.get(Package) || 0) + 1;
     Profiles.Tokens.set(Package, Token);
+    Profiles.Epoch++;
     SetProfileBusy(Package, true);
 
     ProfileQueue = ProfileQueue.then(async () => {
         if (typeof window.ksu?.exec !== 'function') throw new Error('root bridge unavailable');
         const Out = await exec(`sh ${Service} profile set '${Package}' '${Profile}'`);
         if (Out !== 'OK') throw new Error(Out || 'save failed');
-        if (Profile === 'None') Profiles.Committed.delete(Package);
-        else Profiles.Committed.set(Package, Profile);
+        if (Profiles.Tokens.get(Package) === Token) Toast(`${AppLabelFor(Package)} > ${T(Profile)}`);
         Log('Profiles', `${Package} > ${Profile}`, 'Debug');
-    }).catch(Err => {
+    }).catch(async Err => {
         Log('Profiles', `${Package} > ${Profile} | ${Err || 'save failed'}`);
         if (Profiles.Tokens.get(Package) !== Token) return;
-        const Fallback = Profiles.Committed.get(Package) || 'None';
-        if (Fallback === 'None') Profiles.Selected.delete(Package);
-        else Profiles.Selected.set(Package, Fallback);
-        SyncProfileRows(Package, Fallback);
+        Profiles.Tokens.delete(Package);
+        SetProfileBusy(Package, false);
         Toast(T('Unable to save setting'));
+        await SyncProfiles();
+        RenderApps();
     }).finally(() => {
         if (Profiles.Tokens.get(Package) === Token) {
             Profiles.Tokens.delete(Package);
@@ -1641,6 +1751,7 @@ function CreateAppRow(App) {
     const Clone = AppRowTemplate.content.cloneNode(true);
     const Row = Clone.querySelector('.AppRow');
     Row.dataset.package = App.Package;
+    Row.dataset.settable = App.Settable ? 'true' : 'false';
     const Icon = Row.querySelector('.AppIcon');
     const Fallback = Icon.querySelector('.AppIconFallback');
     Fallback.textContent = (App.Label || App.Package).charAt(0).toUpperCase();
@@ -1654,7 +1765,16 @@ function CreateAppRow(App) {
     } else Img.remove();
     Row.querySelector('.AppName').textContent = App.Label;
     Row.querySelector('.AppPackage').textContent = App.Package;
-    Row.querySelector('.AppProfileGroup')?.setAttribute('aria-label', App.Label);
+    const Group = Row.querySelector('.AppProfileGroup');
+    if (Group) Group.setAttribute('aria-label', App.Label);
+    if (Group && !App.Settable) {
+        Group.hidden = true;
+        const Note = document.createElement('span');
+        Note.className = 'AppProfileNote';
+        Note.dataset.i18n = 'Unsupported';
+        Note.textContent = T('Unsupported');
+        Group.after(Note);
+    }
     return Row;
 }
 
@@ -1692,7 +1812,7 @@ function RenderApps() {
     if (!Visible.length) {
         const Empty = document.createElement('div');
         Empty.className = 'AppEmpty';
-        const Key = Profiles.Apps.length ? 'No apps found' : 'Application list unavailable';
+        const Key = Profiles.Busy ? 'Loading applications…' : (Profiles.Apps.length ? 'No apps found' : 'Application list unavailable');
         Empty.dataset.i18n = Key;
         Empty.textContent = T(Key);
         Container.replaceChildren(Empty);
@@ -1737,7 +1857,7 @@ function RenderApps() {
 async function LoadBootState() {
     try {
         const Raw = await exec(`sh ${Service} boot-state`);
-        const ProfileState = new Map(), PreferenceState = new Map(), LiveStateCache = new Map(), SettingState = new Map();
+        const PreferenceState = new Map(), LiveStateCache = new Map(), SettingState = new Map();
         const QdiscLines = [];
         let StatusValue = null;
         for (const Line of Raw.split('\n')) {
@@ -1759,22 +1879,14 @@ async function LoadBootState() {
             const Key = Line.slice(0, At).trim();
             const Value = Line.slice(At + 1).trim();
             if (!Value) continue;
-            if (Key.startsWith('PROFILE:')) {
-                const Package = Key.slice('PROFILE:'.length);
-                if (Package && (Value === 'Gaming' || Value === 'Multitasking')) {
-                    ProfileState.set(Package, Value);
-                }
+            if (Key.startsWith('STATE:')) {
+                const Name = Key.slice('STATE:'.length);
+                if (Name in RuntimeState) RuntimeState[Name] = Value;
             } else if (Key.startsWith('PREF:')) {
                 PreferenceState.set(Key.slice('PREF:'.length), Value);
             } else if (Key.startsWith('LIVE:')) {
                 LiveStateCache.set(Key.slice('LIVE:'.length), Value);
             }
-        }
-        Profiles.Committed.clear();
-        for (const [Package, Value] of ProfileState) Profiles.Committed.set(Package, Value);
-        if (!Profiles.Tokens.size) {
-            Profiles.Selected.clear();
-            for (const [Package, Value] of ProfileState) Profiles.Selected.set(Package, Value);
         }
         Preferences.clear();
         for (const [ID, Value] of PreferenceState) Preferences.set(ID, Value);
@@ -1787,17 +1899,55 @@ async function LoadBootState() {
     } catch (Err) { Log('BootState', `load | ${Err || 'failed'}`); }
 }
 
+async function SyncProfiles() {
+    if (!window.ksu || typeof window.ksu.exec !== 'function') return;
+    const Epoch = Profiles.Epoch;
+    let Raw = '';
+    try { Raw = await exec(`sh ${Service} profile get`); }
+    catch (Err) { Log('Profiles', `sync | ${Err || 'failed'}`); return; }
+    if (Profiles.Epoch !== Epoch) return;
+    const Stored = new Map();
+    for (const Line of Raw.split('\n')) {
+        const At = Line.indexOf('=');
+        if (At <= 0) continue;
+        const Package = Line.slice(0, At).trim();
+        const Profile = Line.slice(At + 1).trim();
+        if (Package && (Profile === 'Gaming' || Profile === 'Multitasking')) Stored.set(Package, Profile);
+    }
+    const Pending = new Map(Profiles.Selected);
+    Profiles.Selected.clear();
+    for (const [Package, Profile] of Stored) Profiles.Selected.set(Package, Profile);
+    for (const Package of Profiles.Tokens.keys()) {
+        if (Pending.has(Package)) Profiles.Selected.set(Package, Pending.get(Package));
+        else Profiles.Selected.delete(Package);
+    }
+}
+
 async function LoadProfiles(Force = false) {
     if (Profiles.Loading) return Profiles.Loading;
-    if (!Force && Profiles.LoadedAt && performance.now() - Profiles.LoadedAt < AppCacheMs) return;
+    const Cached = !Force && Profiles.LoadedAt && performance.now() - Profiles.LoadedAt < AppCacheMs;
     Profiles.Loading = (async () => {
-        try { await LoadApps(); }
-        catch (Err) { Log('Apps', `${Err || 'load failed'}`); }
-        Profiles.LoadedAt = Profiles.Apps.length ? performance.now() : 0;
-        if (Profiles.Expanded && !Profiles.ByPackage.has(Profiles.Expanded)) Profiles.Expanded = null;
+        if (!Cached) {
+            Profiles.Busy = true;
+            RenderApps();
+        }
+        await SyncProfiles();
+        if (!Cached) {
+            try { await LoadApps(); }
+            catch (Err) { Log('Apps', `${Err || 'load failed'}`); }
+            Profiles.LoadedAt = Profiles.Apps.length ? performance.now() : 0;
+            if (Profiles.Expanded && !Profiles.ByPackage.has(Profiles.Expanded)) Profiles.Expanded = null;
+            Profiles.Busy = false;
+        }
         RenderApps();
-    })().finally(() => { Profiles.Loading = null; });
+    })().finally(() => { Profiles.Loading = null; Profiles.Busy = false; });
     return Profiles.Loading;
+}
+
+function RelocalizeAppRows() {
+    for (const Row of Profiles.Rows.values()) {
+        for (const Element of Row.querySelectorAll('[data-i18n]')) Element.textContent = T(Element.dataset.i18n);
+    }
 }
 
 async function DecodeImage(ImageElement) {
@@ -1832,46 +1982,6 @@ function SetupEventListeners() {
         if (Event.target.matches('#PageTweaks Input[type="checkbox"]')) {
             ApplyTweak(Event.target.dataset.tweakId, Event.target.checked);
         }
-    });
-
-    document.addEventListener('keydown', Event => {
-        const MenuItem = Event.target?.closest?.('.TweakSelectItem');
-        if (MenuItem) {
-            const Select = MenuItem.closest('.TweakSelect');
-            if (Event.key === 'Escape') {
-                Event.preventDefault();
-                CloseSelectMenus();
-                Select.querySelector('.TweakSelectField').focus();
-                return;
-            }
-            const Items = Array.from(Select.querySelectorAll('.TweakSelectItem')).filter(Item => !Item.hidden);
-            if (!Items.length) return;
-            const Index = Items.indexOf(MenuItem);
-            let Next = null;
-            if (Event.key === 'ArrowDown' || Event.key === 'ArrowRight') Next = Items[(Index + 1) % Items.length];
-            else if (Event.key === 'ArrowUp' || Event.key === 'ArrowLeft') Next = Items[(Index - 1 + Items.length) % Items.length];
-            else if (Event.key === 'Home') Next = Items[0];
-            else if (Event.key === 'End') Next = Items[Items.length - 1];
-            if (!Next || Next === MenuItem) return;
-            Event.preventDefault();
-            Next.focus();
-            return;
-        }
-
-        const Option = Event.target?.closest?.('.AppProfileGroup .AppProfileOption');
-        if (!Option) return;
-        const Options = Array.from(Option.closest('.AppProfileGroup').querySelectorAll('.AppProfileOption'));
-        const Index = Options.indexOf(Option);
-        let Next = null;
-        if (Event.key === 'ArrowRight' || Event.key === 'ArrowDown') Next = Options[(Index + 1) % Options.length];
-        else if (Event.key === 'ArrowLeft' || Event.key === 'ArrowUp') Next = Options[(Index - 1 + Options.length) % Options.length];
-        else if (Event.key === 'Home') Next = Options[0];
-        else if (Event.key === 'End') Next = Options[Options.length - 1];
-        if (!Next || Next === Option) return;
-        Event.preventDefault();
-        Next.focus();
-        const Package = Next.closest('.AppRow')?.dataset.package;
-        if (Package && Next.dataset.profile) CommitProfile(Package, Next.dataset.profile);
     });
 
     document.addEventListener('click', async Event => {
@@ -2085,6 +2195,7 @@ async function Load() {
         }
     }
     Log('Load', `ready in ${Math.round(performance.now() - Start)} ms`, 'Debug');
+    RenderTweaksDebug();
     Reveal();
 }
 
