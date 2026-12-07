@@ -79,6 +79,5 @@ BIN="$MODPATH/Binaries/$ABI/VinNet"
 
 chmod 0755 "$MODPATH/service.sh"
 
-Print "Installing Daemon"
-Print "Installing Toast"
+Print "Installing Daemon and Toast"
 InstallOverlay
