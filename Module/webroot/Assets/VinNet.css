@@ -254,6 +254,16 @@ textarea {
     will-change: transform;
 }
 
+.Page[data-slide] {
+    will-change: transform;
+}
+
+#WebUI.PageMoving .Header,
+#WebUI.PageMoving .Navigation {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
 .Navigation {
     position: absolute;
     inset: auto 0 0;
@@ -787,6 +797,10 @@ textarea {
     pointer-events: none;
 }
 
+.TweakSelect:not(.TweakSelectDisabled) .TweakSelectField:disabled {
+    opacity: 0.66;
+}
+
 #BtnExportLog {
     color: var(--on-surf);
     margin-top: 2px;
@@ -1117,6 +1131,13 @@ textarea {
     color: var(--on-pri);
     font-weight: 700;
     box-shadow: 0 2px 8px var(--pri-mix-40);
+}
+
+.AppProfileNote {
+    padding: 4px 6px 12px;
+    color: var(--on-surf-var);
+    font-size: var(--fs-body);
+    text-align: center;
 }
 
 .AppProfileGroup[data-saving] {
