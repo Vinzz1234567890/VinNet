@@ -18,6 +18,8 @@
     'No apps found': 'Aplikasi tidak ditemukan',
     'Refine the search to see more': 'Persempit pencarian untuk melihat lebih banyak',
     'Application list unavailable': 'Daftar aplikasi tidak tersedia',
+    'Loading applications…': 'Memuat aplikasi…',
+    'None': 'Tidak ada',
     'Settings': 'Pengaturan',
     'Info': 'Info',
     'Monitor': 'Pemantauan',
