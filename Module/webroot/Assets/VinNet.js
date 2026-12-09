@@ -251,23 +251,16 @@ function RenderPages() {
 }
 
 const PageSlideMs = 400;
-const WebUIElement = document.getElementById('WebUI');
 let PageSlideTimer = 0, PageWorkTimer = 0;
-
-function SetPageMoving(Moving) {
-    WebUIElement.classList.toggle('PageMoving', Moving);
-}
 
 function SlidePages(From, To) {
     const Children = PagesElement.children;
     if (Children[From]) Children[From].dataset.slide = '';
     if (Children[To]) Children[To].dataset.slide = '';
-    SetPageMoving(true);
     clearTimeout(PageSlideTimer);
     PageSlideTimer = setTimeout(() => {
         PageSlideTimer = 0;
         for (const Child of PagesElement.children) delete Child.dataset.slide;
-        SetPageMoving(false);
     }, PageSlideMs + 20);
 }
 
@@ -405,7 +398,6 @@ function MoveGesture(X, Y, Event, OnAxisLock) {
         }
         GestureAxis = 'x';
         GestureStartX = X;
-        SetPageMoving(true);
         if (OnAxisLock) try { OnAxisLock(); } catch { }
     }
     if (GestureAxis !== 'x') return;
@@ -433,10 +425,7 @@ function EndGesture(Commit, Element) {
         Element.releasePointerCapture(GesturePointerID);
     }
     if (DragFrameID) { cancelAnimationFrame(DragFrameID); DragFrameID = 0; DragOffset = PendingOffset; }
-    if (Commit && GestureAxis === 'x') {
-        SetActivePage(PageList[CommitTargetIndex()]);
-        if (!PageSlideTimer) SetPageMoving(false);
-    } else SetPageMoving(false);
+    if (Commit && GestureAxis === 'x') SetActivePage(PageList[CommitTargetIndex()]);
     ResetGesture();
     RenderPages();
 }
