@@ -173,9 +173,7 @@ textarea {
     inset: 0 0 auto;
     z-index: 5;
     padding: calc(16px + var(--safe-top)) 18px 14px;
-    background: color-mix(in srgb, var(--surf-lo) 85%, transparent);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+    background: var(--surf-lo);
     border-bottom: 1px solid color-mix(in srgb, var(--out-var) 40%, transparent);
     touch-action: none;
     contain: layout style;
@@ -258,19 +256,11 @@ textarea {
     will-change: transform;
 }
 
-#WebUI.PageMoving .Header,
-#WebUI.PageMoving .Navigation {
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-}
-
 .Navigation {
     position: absolute;
     inset: auto 0 0;
     z-index: 5;
-    background: color-mix(in srgb, var(--surf-lo) 85%, transparent);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+    background: var(--surf-lo);
     border-top: 1px solid color-mix(in srgb, var(--out-var) 40%, transparent);
     display: flex;
     padding-bottom: var(--safe-bottom);
@@ -1305,13 +1295,9 @@ textarea {
 
 [data-theme="MiuiX"] .Header {
     padding: calc(20px + var(--safe-top)) 20px 15px;
-    background: color-mix(in srgb, var(--bg) 76%, transparent);
+    background: var(--bg);
     border-bottom: 0;
     box-shadow: none;
-    backdrop-filter: saturate(180%) blur(20px);
-    -webkit-backdrop-filter: saturate(180%) blur(20px);
-    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 10px), transparent);
-    mask-image: linear-gradient(to bottom, #000 calc(100% - 10px), transparent);
 }
 
 [data-theme="MiuiX"] .HeaderTitle {
@@ -1669,10 +1655,8 @@ textarea {
 
 [data-theme="MiuiX"] .Navigation {
     border-top: 0;
-    background: color-mix(in srgb, var(--bg) 80%, transparent);
+    background: var(--bg);
     box-shadow: 0 -1px 0 var(--divider);
-    backdrop-filter: saturate(180%) blur(20px);
-    -webkit-backdrop-filter: saturate(180%) blur(20px);
 }
 
 [data-theme="MiuiX"] .NavigationBar,
