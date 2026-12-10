@@ -44,7 +44,7 @@ function runShell(Command, Quiet = false) {
         const CallbackName = `__spawn_cb_${++CallbackCounter}`, Start = performance.now();
         const Out = [], Err = [];
         let Settled = false;
-        const Timer = setTimeout(() => finish(-1), 20000);
+        const Timer = setTimeout(() => finish(-1), ExecTimeout);
         function finish(Code) {
             if (Settled) return;
             Settled = true;
@@ -69,6 +69,8 @@ function runShell(Command, Quiet = false) {
         }
     }));
 }
+
+const Sleep = Ms => new Promise(Resolve => setTimeout(Resolve, Ms));
 
 const LogLevels = ['Off', 'Error', 'Info', 'Debug'];
 const LogBufferSizes = ['2k', '8k', '32k', '128k', '512k'];
@@ -323,14 +325,7 @@ function UpdateHeader(Meta) {
     }, 150);
 }
 
-function SetActivePage(ID) {
-    const Index = PageList.indexOf(ID);
-    if (Index === -1 || ID === CurrentPageID) return;
-    const PreviousIndex = CurrentPageIndex;
-    CurrentPageID = ID; CurrentPageIndex = Index;
-    SlidePages(PreviousIndex, Index);
-    RenderPages();
-    SyncPageAttributes();
+function SyncNavigation(ID) {
     if (!NavigationButtons) {
         NavigationButtons = document.querySelectorAll('.NavigationBar, .NavigationBarActive');
         NavigationButtonMap = new Map([...NavigationButtons].map(B => [B.dataset.page, B]));
@@ -342,6 +337,17 @@ function SetActivePage(ID) {
         if (IsActive) B.setAttribute('aria-current', 'page'); else B.removeAttribute('aria-current');
     });
     UpdateNavigationIcons();
+}
+
+function SetActivePage(ID) {
+    const Index = PageList.indexOf(ID);
+    if (Index === -1 || ID === CurrentPageID) return;
+    const PreviousIndex = CurrentPageIndex;
+    CurrentPageID = ID; CurrentPageIndex = Index;
+    SlidePages(PreviousIndex, Index);
+    RenderPages();
+    SyncPageAttributes();
+    SyncNavigation(ID);
     UpdateHeader(Page[ID]);
     if (ID === 'Dashboard') DeferPageWork('Dashboard', LiveTick);
     if (ID === 'Tweaks') {
@@ -498,7 +504,7 @@ function LoadInfo() {
 async function LoadInfoData() {
     let Data = await FetchData();
     for (let Retry = 0; !Data && Retry < 2; Retry++) {
-        await new Promise(Resolve => setTimeout(Resolve, 1000));
+        await Sleep(1000);
         Data = await FetchData();
     }
     if (Data) InfoLoaded = true;
@@ -986,6 +992,7 @@ function RenderTweakCards(State) {
     const { LiveState, Unsupported, SelectOptions } = State;
     CurrentUnsupported = Unsupported;
     const DisplayState = MergeDisplayState(LiveState);
+    const ReadDevMap = ID => (DisplayState.get(ID) && typeof DisplayState.get(ID) === 'object') ? DisplayState.get(ID) : {};
 
     Container.replaceChildren();
     let LastCategory = null;
@@ -1025,7 +1032,7 @@ function RenderTweakCards(State) {
                 ChildName.dataset.i18n = Child.Label;
                 ChildName.textContent = T(Child.Label);
                 Row.appendChild(ChildName);
-                const DevMap = (DisplayState.get(ChildID) && typeof DisplayState.get(ChildID) === 'object') ? DisplayState.get(ChildID) : {};
+                const DevMap = ReadDevMap(ChildID);
                 SelectDevMaps.set(ChildID, DevMap);
                 const Keys = SelectOptions.get(ChildID) || Object.keys(Child.Options);
                 Row.appendChild(CreateTweakSelect(ChildID, Child, DevMap.all || '—', Unsupported.has(ChildID), Keys));
@@ -1043,7 +1050,7 @@ function RenderTweakCards(State) {
             const Select = Card.querySelector('.TweakSelect');
             Select.hidden = false;
 
-            const DevMap = (DisplayState.get(ID) && typeof DisplayState.get(ID) === 'object') ? DisplayState.get(ID) : {};
+            const DevMap = ReadDevMap(ID);
             SelectDevMaps.set(ID, DevMap);
 
             if (Tweak.HasInterfaces) {
@@ -1321,16 +1328,7 @@ function UpdateLanguageDisplay(Name) {
 function FillSelectMenu(Select, Values, Label = Value => Value) {
     const Menu = Select && Select.querySelector('.TweakSelectMenu');
     if (!Menu) return;
-    Menu.textContent = '';
-    for (const Value of Values) {
-        const Item = document.createElement('button');
-        Item.type = 'button';
-        Item.className = 'TweakSelectItem';
-        Item.dataset.value = Value;
-        Item.innerHTML = '<span></span><svg viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>';
-        Item.querySelector('span').textContent = Label(Value);
-        Menu.appendChild(Item);
-    }
+    Menu.replaceChildren(...Values.map(Value => CreateSelectItem(Value, Label(Value))));
 }
 
 function RenderSettingOptions() {
@@ -1407,6 +1405,13 @@ async function ApplyLogBuffer(Size) {
         Field.focus();
     }
 }
+
+const SettingHandlers = {
+    SettingLogLevel: ApplyLogLevel,
+    SettingLogBuffer: ApplyLogBuffer,
+    SettingTheme: ApplyThemeSetting,
+    SettingLanguage: ApplyLanguageSetting,
+};
 
 let ExportingLog = false;
 async function ExportLog() {
@@ -1502,10 +1507,10 @@ const Metadata = [
 
 function RenderMetadata(Data) {
     for (const [ID, Key] of Metadata) {
-        const Element = document.getElementById(ID);
+        const Element = GetElement(ID);
         if (Element) Element.textContent = (Data && Data[Key]) || '—';
     }
-    const VersionElement = document.getElementById('MetadataVersion');
+    const VersionElement = GetElement('MetadataVersion');
     if (!VersionElement) return;
     VersionElement.textContent = Data && Data.Version
         ? (Data.VersionCode ? `${Data.Version} (${Data.VersionCode})` : Data.Version)
@@ -2103,20 +2108,9 @@ function SetupEventListeners() {
             const Select = Item.closest('.TweakSelect');
             CloseSelectMenus();
             const Value = Item.dataset.value;
-            if (Select.id === 'SettingLogLevel') {
-                if (Value !== Select.dataset.current) ApplyLogLevel(Value);
-                return;
-            }
-            if (Select.id === 'SettingLogBuffer') {
-                if (Value !== Select.dataset.current) ApplyLogBuffer(Value);
-                return;
-            }
-            if (Select.id === 'SettingTheme') {
-                if (Value !== Select.dataset.current) await ApplyThemeSetting(Value);
-                return;
-            }
-            if (Select.id === 'SettingLanguage') {
-                if (Value !== Select.dataset.current) await ApplyLanguageSetting(Value);
+            const Handler = SettingHandlers[Select.id];
+            if (Handler) {
+                if (Value !== Select.dataset.current) await Handler(Value);
                 return;
             }
             const Target = Select.dataset.target || 'all';
@@ -2195,7 +2189,7 @@ async function Load() {
         RenderTweaks(),
         LoadSettings(),
         ...Array.from(document.querySelectorAll('.Banner'), DecodeImage),
-        new Promise(r => setTimeout(r, 300)),
+        Sleep(300),
     ]);
     for (const Result of Results) {
         if (Result.status === 'rejected') {
