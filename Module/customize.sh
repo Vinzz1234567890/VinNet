@@ -42,10 +42,10 @@ LinkVendor() {
     if [ "$Device" = "$TargetDevice" ]; then
         Vendor="$ModPath/system/vendor/etc/wifi/WCNSS_qcom_cfg.ini"
         [ -f "$Vendor" ] && [ -s "$Vendor" ] || Abort "Vendor Wi-Fi configuration is missing or empty"
-        Print "Device is $TargetDevice, linking vendor configuration"
+        Print "Linking vendor configuration"
         return
     fi
-    Print "Device isn't $TargetDevice, skipping vendor configuration"
+    Print "Skipping vendor configuration"
     rm -rf "$ModPath/system" || Abort "Unable to delete vendor configuration"
     touch "$ModPath/skip_mount" || Abort "Unable to set skip_mount flag"
     Print "Skipping system mount"
