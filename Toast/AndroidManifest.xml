@@ -4,6 +4,10 @@
 
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
+    <permission
+        android:name="org.VinNet.Toast.SEND"
+        android:protectionLevel="signature" />
+
     <application
         android:label="VinNet Toast"
         android:icon="@drawable/Icon"
@@ -12,7 +16,8 @@
 
         <receiver
             android:name=".ToastReceiver"
-            android:exported="true">
+            android:exported="true"
+            android:permission="org.VinNet.Toast.SEND">
             <intent-filter>
                 <action android:name="org.VinNet.Toast.SHOW" />
             </intent-filter>
