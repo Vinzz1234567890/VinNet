@@ -3,6 +3,13 @@ const Service = '/data/adb/modules/VinNet/service.sh';
 
 let CallbackCounter = 0;
 const ExecTimeout = 20000;
+let ShellQueue = Promise.resolve();
+
+function QueueShell(Start) {
+    const Next = ShellQueue.then(Start, Start);
+    ShellQueue = Next.then(() => { }, () => { });
+    return Next;
+}
 function Retire(Name) {
     const Sink = () => { };
     Sink.stdout = Sink.stderr = { emit: Sink };
@@ -11,7 +18,7 @@ function Retire(Name) {
     setTimeout(() => { delete window[Name]; }, 60000);
 }
 function exec(cmd, Quiet = false, Timeout = ExecTimeout) {
-    return new Promise((resolve, reject) => {
+    return QueueShell(() => new Promise((resolve, reject) => {
         if (!window.ksu || typeof ksu.exec !== 'function') { resolve(''); return; }
         const CallbackName = `__exec_cb_${++CallbackCounter}`, Start = performance.now();
         let Settled = false;
@@ -26,14 +33,14 @@ function exec(cmd, Quiet = false, Timeout = ExecTimeout) {
         }
         window[CallbackName] = (Code, Output, Error) => Finish(Code, Code === 0 ? (Output || '').trim() : (Error || '').trim());
         try { ksu.exec(cmd, JSON.stringify({}), CallbackName); } catch (e) { Finish(-1, String(e)); }
-    });
+    }));
 }
 
 function runShell(Command, Quiet = false) {
     if (!window.ksu || typeof ksu.spawn !== 'function') {
         return Promise.reject('ksu.spawn unavailable');
     }
-    return new Promise((resolve, reject) => {
+    return QueueShell(() => new Promise((resolve, reject) => {
         const CallbackName = `__spawn_cb_${++CallbackCounter}`, Start = performance.now();
         const Out = [], Err = [];
         let Settled = false;
@@ -60,7 +67,7 @@ function runShell(Command, Quiet = false) {
             delete window[CallbackName];
             reject(String(Err2));
         }
-    });
+    }));
 }
 
 const LogLevels = ['Off', 'Error', 'Info', 'Debug'];
@@ -79,14 +86,14 @@ const Log = (Tag, Data, Level = 'Error') => {
 
 function ScheduleFlush() {
     if (LogFlushTimer || LogFlushing || !LogLevel) return;
-    LogFlushTimer = setTimeout(() => { LogFlushTimer = null; FlushLog(); }, 1000);
+    LogFlushTimer = setTimeout(() => { LogFlushTimer = null; FlushLog(); }, 2000);
 }
 
 function FlushLog() {
     if (LogFlushTimer) { clearTimeout(LogFlushTimer); LogFlushTimer = null; }
     if (LogFlushing || !LogLevel) return;
     const Max = LogLevels.indexOf(LogLevel);
-    const Lines = LogQueue.filter(([Rank]) => Rank <= Max).map(([, Line]) => `'${Line.replace(/'/g, "'\\''")}'`);
+    const Lines = LogQueue.filter(([Rank]) => Rank <= Max).slice(-40).map(([, Line]) => `'${Line.replace(/'/g, "'\\''")}'`);
     LogQueue = [];
     if (!Lines.length) return;
     LogFlushing = true;
@@ -269,7 +276,7 @@ function DeferPageWork(ID, Run) {
     PageWorkTimer = setTimeout(() => {
         PageWorkTimer = 0;
         if (CurrentPageID === ID) Run();
-    }, PageSlideMs + 20);
+    }, PageSlideMs + 120);
 }
 
 function SyncPageAttributes() {
@@ -337,7 +344,7 @@ function SetActivePage(ID) {
     UpdateHeader(Page[ID]);
     if (ID === 'Dashboard') DeferPageWork('Dashboard', LiveTick);
     if (ID === 'Tweaks') {
-        if (TweaksRendered) LiveTick();
+        if (TweaksRendered) DeferPageWork('Tweaks', LiveTick);
         else RenderTweaks().catch(Err => Log('Tweaks', `refresh | ${Err || 'failed'}`));
     }
     if (ID === 'Profiles') DeferPageWork('Profiles', () => LoadProfiles().catch(Err => Log('Apps', `refresh | ${Err || 'failed'}`)));
@@ -510,8 +517,7 @@ function RenderEnvironment(Data) {
     }
 }
 
-let ProcessID = null;
-let DaemonStatus = null;
+let ProcessValue = null;
 let DaemonChecked = false;
 
 async function EnsureDaemon() {
@@ -522,36 +528,31 @@ async function EnsureDaemon() {
     await exec(`sh ${Service} start`).catch(Err => Log('Daemon', `start | ${Err || 'failed'}`));
 }
 
-let ProcessRequest = null;
-function RefreshProcessID() {
-    if (!ProcessRequest) ProcessRequest = ReadProcessID().finally(() => { ProcessRequest = null; });
-    return ProcessRequest;
+function EnsureProcessOverlay() {
+    if (ProcessValue) return true;
+    const BannerWrap = document.querySelector('#PageDashboard .BannerWrap');
+    if (!BannerWrap) return false;
+    let Overlay = BannerWrap.querySelector('.ProcessOverlay');
+    if (!Overlay) {
+        Overlay = document.createElement('div');
+        Overlay.className = 'ProcessOverlay';
+        Overlay.innerHTML = `<span class="ProcessDot"></span><span class="ProcessLabel">PID</span><span class="ProcessValue" id="ProcessID">—</span>`;
+        BannerWrap.appendChild(Overlay);
+    }
+    ProcessValue = Overlay.querySelector('#ProcessID');
+    return true;
 }
 
-async function ReadProcessID() {
-    if (!ProcessID) {
-        const BannerWrap = document.querySelector('#PageDashboard .BannerWrap');
-        if (!BannerWrap) return;
-        let Overlay = BannerWrap.querySelector('.ProcessOverlay');
-        if (!Overlay) {
-            Overlay = document.createElement('div');
-            Overlay.className = 'ProcessOverlay';
-            Overlay.innerHTML = `<span class="ProcessDot"></span><span class="ProcessLabel">PID</span><span class="ProcessValue" id="ProcessID">—</span>`;
-            BannerWrap.appendChild(Overlay);
-        }
-        ProcessID = Overlay.querySelector('#ProcessID');
-    }
-    let Live;
-    try { Live = await exec(`sh ${Service} status`, false, 5000); }
-    catch (Err) { Log('ProcessID', `probe | ${Err || 'failed'}`); return; }
-    DaemonStatus = Live && Live !== 'STOPPED' ? Live : 'STOPPED';
-    const Running = DaemonStatus !== 'STOPPED';
-    ProcessID.textContent = Running ? DaemonStatus : '—';
-    const Overlay = ProcessID.closest('.ProcessOverlay');
-    if (Overlay) Overlay.dataset.state = Running ? 'on' : 'off';
+function SetProcessPID(PID) {
+    if (!EnsureProcessOverlay()) return;
+    const Next = PID || '—';
+    if (ProcessValue.textContent !== Next) ProcessValue.textContent = Next;
+    const Overlay = ProcessValue.closest('.ProcessOverlay');
+    if (Overlay) Overlay.dataset.state = PID ? 'on' : 'off';
 }
 
 let LastMonitor = { Latency: null, Jitter: null, Loss: null };
+let LastSampleAt = 0;
 let MonitorUnusable = false;
 
 function SetMonitorValue(ID, Value, Color, Unit = ' ms') {
@@ -579,10 +580,22 @@ function FetchMonitor() {
 }
 
 async function SampleMonitor() {
-    exec(`touch ${Core}/Daemon.pid`, true).catch(Err => Log('ProcessID', `touch | ${Err || 'failed'}`));
-    const Cached = await FetchData(true);
+    let Raw = '';
+    try {
+        Raw = await exec(`touch ${Core}/Daemon.pid; cat ${Core}/Data.json 2>/dev/null; echo '#PID'; cat ${Core}/Daemon.pid 2>/dev/null; true`, true, 5000);
+    } catch (Err) { Log('Monitor', `read | ${Err || 'failed'}`); }
+    LastSampleAt = performance.now();
+    const Split = Raw.lastIndexOf('#PID');
+    const JsonRaw = (Split === -1 ? Raw : Raw.slice(0, Split)).trim();
+    const PidRaw = Split === -1 ? '' : Raw.slice(Split + 4).trim();
+    let Cached = null;
+    if (JsonRaw) {
+        try { Cached = JSON.parse(JsonRaw); }
+        catch (Err) { Log('Monitor', `${Err || 'parse failed'}`); }
+    }
     const Age = Cached && Cached.Timestamp ? Date.now() / 1000 - Cached.Timestamp : null;
     const Fresh = Age != null && Age >= 0 && Age <= 30;
+    SetProcessPID(Fresh ? PidRaw : '');
     if (Cached && Cached.Latency != null && Fresh) {
         MonitorUnusable = false;
         ApplyMonitor(Cached);
@@ -597,9 +610,8 @@ async function SampleMonitor() {
 
 let LiveTickInterval = null;
 function LiveTick() {
-    if (CurrentPageID === 'Dashboard') {
+    if (CurrentPageID === 'Dashboard' && !(LastSampleAt && performance.now() - LastSampleAt < 3000)) {
         FetchMonitor().catch(Err => Log('Monitor', `tick | ${Err || 'failed'}`));
-        RefreshProcessID().catch(Err => Log('ProcessID', `probe | ${Err || 'failed'}`));
     }
     if (SelectDirty.size) {
         const IDs = [...SelectDirty];
@@ -1305,20 +1317,26 @@ function UpdateLanguageDisplay(Name) {
     UpdateSettingSelect('SettingLanguage', Name, LanguageLabel(Name));
 }
 
-function RenderLanguageOptions() {
-    const Select = document.getElementById('SettingLanguage');
+function FillSelectMenu(Select, Values, Label = Value => Value) {
     const Menu = Select && Select.querySelector('.TweakSelectMenu');
     if (!Menu) return;
     Menu.textContent = '';
-    for (const Name of LanguageNames) {
+    for (const Value of Values) {
         const Item = document.createElement('button');
         Item.type = 'button';
         Item.className = 'TweakSelectItem';
-        Item.dataset.value = Name;
+        Item.dataset.value = Value;
         Item.innerHTML = '<span></span><svg viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>';
-        Item.querySelector('span').textContent = LanguageLabel(Name);
+        Item.querySelector('span').textContent = Label(Value);
         Menu.appendChild(Item);
     }
+}
+
+function RenderSettingOptions() {
+    FillSelectMenu(document.getElementById('SettingTheme'), Themes);
+    FillSelectMenu(document.getElementById('SettingLanguage'), LanguageNames, LanguageLabel);
+    FillSelectMenu(document.getElementById('SettingLogLevel'), LogLevels);
+    FillSelectMenu(document.getElementById('SettingLogBuffer'), LogBufferSizes);
 }
 
 function RelocalizeTweakSelects() {
@@ -2171,7 +2189,7 @@ async function Load() {
     await LoadLanguage();
     const Results = await Promise.allSettled([
         LoadTheme(),
-        EnsureDaemon().finally(RefreshProcessID),
+        EnsureDaemon(),
         RenderLinks(),
         RenderTweaks(),
         LoadSettings(),
@@ -2190,7 +2208,7 @@ async function Load() {
 
 function Boot() {
     InitLayout();
-    RenderLanguageOptions();
+    RenderSettingOptions();
     ApplyStaticText();
     UpdateLanguageDisplay(Language);
     SetupEventListeners();
