@@ -315,7 +315,6 @@ textarea {
 
 .NavigationBar,
 .NavigationBarActive,
-.ir-link,
 .chip {
     cursor: pointer;
     transition: transform 0.15s ease;
@@ -323,7 +322,6 @@ textarea {
 
 .NavigationBar:active,
 .NavigationBarActive:active,
-.ir-link:active,
 .chip:active {
     transform: scale(0.94);
 }
