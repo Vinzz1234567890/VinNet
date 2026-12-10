@@ -10,10 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const CORE_DEFAULT: &str = "/data/adb/VinNet";
 const PREF_FILE: &str = "Preference.json";
-const LEGACY_TWEAKS: &str = "Tweaks.json";
-const LEGACY_PROFILES: &str = "Profiles.json";
 const LOG_FILE: &str = "VinNet.log";
-const LEGACY_LOG: &str = "Daemon.log";
 const PID_FILE: &str = "Daemon.pid";
 const SETTLE: Duration = Duration::from_secs(3);
 const RESOLVE_GAP: Duration = Duration::from_millis(400);
@@ -249,6 +246,7 @@ fn escape_json(value: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
+            other if other < ' ' => out.push_str(&format!("\\u{:04x}", other as u32)),
             other => out.push(other),
         }
     }
@@ -287,75 +285,11 @@ impl Store {
             dir: PathBuf::from(dir),
         };
         let _ = fs::create_dir_all(&store.dir);
-        store.migrate();
         store
     }
 
     fn path(&self, name: &str) -> PathBuf {
         self.dir.join(name)
-    }
-
-    fn migrate_map(&self, from: &str, to: &str) {
-        if !self.path(from).exists() {
-            return;
-        }
-        let legacy = self.read_map(from);
-        let mut current = self.read_map(to);
-        for (key, value) in legacy {
-            current.entry(key).or_insert(value);
-        }
-        let _ = self.write_map(to, &current);
-        let _ = fs::remove_file(self.path(from));
-    }
-
-    fn migrate(&self) {
-        self.migrate_map(LEGACY_TWEAKS, PREF_FILE);
-
-        let profiles = self.read_map(LEGACY_PROFILES);
-        if !profiles.is_empty() || self.path(LEGACY_PROFILES).exists() {
-            let mut preference = self.read_map(PREF_FILE);
-            for (package, profile) in profiles {
-                if valid_package(&package) {
-                    preference
-                        .entry(format!("Profile:{}", package))
-                        .or_insert(profile);
-                }
-            }
-            let _ = self.write_map(PREF_FILE, &preference);
-        }
-        let _ = fs::remove_file(self.path(LEGACY_PROFILES));
-
-        let legacy_log = self.path(LEGACY_LOG);
-        if legacy_log.exists() {
-            if let Ok(text) = fs::read_to_string(&legacy_log) {
-                if !text.is_empty() {
-                    let _ = OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(self.path(LOG_FILE))
-                        .and_then(|mut file| file.write_all(text.as_bytes()));
-                }
-            }
-            let _ = fs::remove_file(&legacy_log);
-        }
-
-        let _ = fs::remove_file(self.path("ProcessID.json"));
-        let legacy_daemon_lock = self.path(".daemon.lock");
-        let _ = fs::remove_file(&legacy_daemon_lock);
-        let _ = fs::remove_dir(&legacy_daemon_lock);
-        let legacy_state_lock = self.path(".state.lock");
-        let _ = fs::remove_file(&legacy_state_lock);
-        let _ = fs::remove_dir(&legacy_state_lock);
-
-        if let Ok(entries) = fs::read_dir(&self.dir) {
-            for entry in entries.flatten() {
-                let name = entry.file_name();
-                let name = name.to_string_lossy().into_owned();
-                if name.starts_with("Test.") && name.ends_with(".txt") {
-                    let _ = fs::remove_file(entry.path());
-                }
-            }
-        }
     }
 
     fn read_map(&self, name: &str) -> HashMap<String, String> {
@@ -443,24 +377,11 @@ impl Store {
 
     fn log(&self, level: &str, message: &str) {
         let map = self.read_map(PREF_FILE);
-        let threshold = match map.get("LogLevel").map(String::as_str).unwrap_or("Error") {
-            "Off" => 0,
-            "Info" => 2,
-            "Debug" => 3,
-            _ => 1,
-        };
-        let rank = match level {
-            "Info" => 2,
-            "Debug" => 3,
-            _ => 1,
-        };
-        if rank > threshold {
+        let threshold = level_rank(map.get("LogLevel").map(String::as_str).unwrap_or("Error"));
+        if level_rank(level) > threshold {
             return;
         }
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let stamp = epoch();
         let lock_path = self.path(&format!("{}.lock", LOG_FILE));
         let mut guard = None;
         for attempt in 0..100 {
@@ -485,6 +406,15 @@ impl Store {
         {
             let _ = writeln!(file, "{} {} {}", stamp, level, message);
         }
+    }
+}
+
+fn level_rank(level: &str) -> u8 {
+    match level {
+        "Off" => 0,
+        "Info" => 2,
+        "Debug" => 3,
+        _ => 1,
     }
 }
 
@@ -617,13 +547,13 @@ fn load_runtime(store: &Store) -> Runtime {
             runtime.profile = Some(value.to_string());
         } else if let Some(value) = line.strip_prefix("apply=") {
             let mut parts = value.splitn(2, '|');
-            if let (Some(id), Some(prior)) = (parts.next(), parts.next()) {
-                if let Some(prior) = Prior::decode(prior) {
-                    runtime.applied.push(Applied {
-                        id: id.to_string(),
-                        prior,
-                    });
-                }
+            if let (Some(id), Some(raw)) = (parts.next(), parts.next())
+                && let Some(prior) = Prior::decode(raw)
+            {
+                runtime.applied.push(Applied {
+                    id: id.to_string(),
+                    prior,
+                });
             }
         }
     }
@@ -648,6 +578,10 @@ fn save_runtime(store: &Store, runtime: &Runtime) {
     let _ = atomic_write(&store.path("Runtime.state"), text.as_bytes());
 }
 
+fn stdout_trim(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
 fn run_command(program: &str, args: &[&str]) -> Option<Output> {
     Command::new(program)
         .args(args)
@@ -664,12 +598,12 @@ fn legacy_script(store: &Store) -> PathBuf {
     if core.exists() {
         return core;
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let candidate = dir.join("service.sh");
-            if candidate.exists() {
-                return candidate;
-            }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let candidate = dir.join("service.sh");
+        if candidate.exists() {
+            return candidate;
         }
     }
     PathBuf::from("/data/adb/modules/VinNet/service.sh")
@@ -690,6 +624,18 @@ fn legacy_ok(store: &Store, args: &[&str]) -> bool {
     legacy(store, args)
         .map(|output| output.status.success())
         .unwrap_or(false)
+}
+
+fn legacy_apply(store: &Store, args: &[&str], error: &str) -> Result<(), String> {
+    if legacy_ok(store, args) {
+        Ok(())
+    } else {
+        Err(error.to_string())
+    }
+}
+
+fn real_disc(disc: &str) -> bool {
+    disc != "none" && disc != "unknown"
 }
 
 fn qdisc_list(store: &Store) -> Vec<(String, String)> {
@@ -718,7 +664,7 @@ fn read_global_raw(entries: &[(&str, &str, &str)]) -> Option<String> {
         if !output.status.success() {
             return None;
         }
-        let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let value = stdout_trim(&output);
         if value.is_empty() {
             return None;
         }
@@ -777,7 +723,7 @@ fn live_state(store: &Store, id: &str) -> Option<String> {
             let list = qdisc_list(store);
             let mut current: Option<String> = None;
             for (_, disc) in list {
-                if disc == "none" || disc == "unknown" {
+                if !real_disc(&disc) {
                     continue;
                 }
                 match &current {
@@ -793,12 +739,8 @@ fn live_state(store: &Store, id: &str) -> Option<String> {
             if !output.status.success() {
                 return None;
             }
-            let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if value.is_empty() {
-                None
-            } else {
-                Some(value)
-            }
+            let value = stdout_trim(&output);
+            if value.is_empty() { None } else { Some(value) }
         }
     }
 }
@@ -828,21 +770,13 @@ fn capture_prior(store: &Store, id: &str) -> Option<Prior> {
 fn apply_tweak(store: &Store, id: &str, value: &str, target: &str) -> Result<(), String> {
     let tweak = find_tweak(id).ok_or_else(|| "unknown tweak".to_string())?;
     match tweak.kind {
-        Kind::Qdisc => {
-            if legacy_ok(store, &["raw", "QDISC", value, target]) {
-                Ok(())
-            } else {
-                Err("tc rejected the discipline".to_string())
-            }
-        }
+        Kind::Qdisc => legacy_apply(
+            store,
+            &["raw", "QDISC", value, target],
+            "tc rejected the discipline",
+        ),
         Kind::Global(entries) => set_global(entries, value),
-        Kind::Legacy => {
-            if legacy_ok(store, &["raw", id, value, target]) {
-                Ok(())
-            } else {
-                Err("apply command failed".to_string())
-            }
-        }
+        Kind::Legacy => legacy_apply(store, &["raw", id, value, target], "apply command failed"),
     }
 }
 
@@ -850,7 +784,7 @@ fn restore_prior(store: &Store, id: &str, prior: &Prior) -> Result<(), String> {
     match prior {
         Prior::Qdisc(list) => {
             for (iface, disc) in list {
-                if disc == "none" || disc == "unknown" {
+                if !real_disc(disc) {
                     continue;
                 }
                 if !legacy_ok(store, &["raw", "QDISC", disc, iface]) {
@@ -877,13 +811,7 @@ fn restore_prior(store: &Store, id: &str, prior: &Prior) -> Result<(), String> {
                 }
                 Ok(())
             }
-            None => {
-                if legacy_ok(store, &["raw", id, norm, "all"]) {
-                    Ok(())
-                } else {
-                    Err("restore command failed".to_string())
-                }
-            }
+            None => legacy_apply(store, &["raw", id, norm, "all"], "restore command failed"),
         },
     }
 }
@@ -897,7 +825,7 @@ fn verify_prior(store: &Store, id: &str, prior: &Prior) -> bool {
         Prior::Qdisc(expected) => {
             let current = qdisc_list(store);
             expected.iter().all(|(iface, disc)| {
-                if disc == "none" || disc == "unknown" {
+                if !real_disc(disc) {
                     return true;
                 }
                 current
@@ -917,13 +845,12 @@ fn baseline_path(store: &Store) -> PathBuf {
 
 fn record_baseline(store: &Store, id: &str, prior: &Prior) {
     let path = baseline_path(store);
-    if let Ok(text) = fs::read_to_string(&path) {
-        if text
+    if let Ok(text) = fs::read_to_string(&path)
+        && text
             .lines()
             .any(|line| line.starts_with(&format!("{}|", id)))
-        {
-            return;
-        }
+    {
+        return;
     }
     let mut file = match OpenOptions::new().create(true).append(true).open(&path) {
         Ok(file) => file,
@@ -966,36 +893,37 @@ fn package_from_text(text: &str) -> Option<String> {
     for token in text.split(|ch: char| {
         ch.is_whitespace() || matches!(ch, ',' | '[' | ']' | '{' | '}' | '"' | '(' | ')')
     }) {
-        if let Some((package, _)) = token.split_once('/') {
-            if valid_package(package) {
-                return Some(package.to_string());
-            }
+        if let Some((package, _)) = token.split_once('/')
+            && valid_package(package)
+        {
+            return Some(package.to_string());
         }
     }
     None
 }
 
 fn top_package() -> Option<String> {
-    if let Some(output) = run_command("dumpsys", &["activity", "activities"]) {
-        if output.status.success() {
-            for line in String::from_utf8_lossy(&output.stdout).lines() {
-                if line.contains("topResumedActivity")
-                    || line.contains("mResumedActivity")
-                    || line.contains("topVisibleActivity")
-                {
-                    if let Some(package) = package_from_text(line) {
-                        return Some(package);
-                    }
-                }
+    if let Some(output) = run_command("dumpsys", &["activity", "activities"])
+        && output.status.success()
+    {
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            if (line.contains("topResumedActivity")
+                || line.contains("mResumedActivity")
+                || line.contains("topVisibleActivity"))
+                && let Some(package) = package_from_text(line)
+            {
+                return Some(package);
             }
         }
     }
-    if let Some(output) = run_command("dumpsys", &["window", "windows"]) {
+    if let Some(output) = run_command("dumpsys", &["window", "windows"])
+        && output.status.success()
+    {
         for line in String::from_utf8_lossy(&output.stdout).lines() {
-            if line.contains("mCurrentFocus") || line.contains("mFocusedApp") {
-                if let Some(package) = package_from_text(line) {
-                    return Some(package);
-                }
+            if (line.contains("mCurrentFocus") || line.contains("mFocusedApp"))
+                && let Some(package) = package_from_text(line)
+            {
+                return Some(package);
             }
         }
     }
@@ -1093,11 +1021,7 @@ fn overlay_apk() -> Option<PathBuf> {
     }
     let text = String::from_utf8_lossy(&output.stdout);
     let path = PathBuf::from(text.lines().next()?.trim().strip_prefix("package:")?);
-    if path.exists() {
-        Some(path)
-    } else {
-        None
-    }
+    if path.exists() { Some(path) } else { None }
 }
 
 static OVERLAY_READY: AtomicBool = AtomicBool::new(false);
@@ -1261,8 +1185,7 @@ impl Engine {
             ),
         );
         if !self.runtime.applied.is_empty() {
-            let _lock = self.store.lock();
-            self.revert_locked();
+            self.revert_guarded();
             self.store
                 .log("Info", "recovered previous session, tweaks restored");
         }
@@ -1306,10 +1229,7 @@ impl Engine {
             if self.profiles.is_empty() {
                 self.pending = None;
                 self.front = None;
-                if !self.runtime.applied.is_empty() {
-                    let _lock = self.store.lock();
-                    self.revert_locked();
-                }
+                self.revert_guarded();
                 if let Some(mut child) = logcat.take() {
                     let _ = child.kill();
                     let _ = child.wait();
@@ -1336,12 +1256,12 @@ impl Engine {
                 }
             }
 
-            if let Some(child) = logcat.as_mut() {
-                if let Ok(Some(_)) = child.try_wait() {
-                    logcat = None;
-                    receiver = None;
-                    retry_at = Instant::now() + RETRY_LOGCAT;
-                }
+            if let Some(child) = logcat.as_mut()
+                && let Ok(Some(_)) = child.try_wait()
+            {
+                logcat = None;
+                receiver = None;
+                retry_at = Instant::now() + RETRY_LOGCAT;
             }
 
             if let Some(incoming) = &receiver {
@@ -1380,14 +1300,12 @@ impl Engine {
                 }
             }
 
-            if let Some(deadline) = self.pending.as_ref().map(|pending| pending.deadline) {
-                if Instant::now() >= deadline {
-                    if let Some(pending) = self.pending.take() {
-                        if self.screen_on {
-                            self.commit(pending);
-                        }
-                    }
-                }
+            if let Some(deadline) = self.pending.as_ref().map(|pending| pending.deadline)
+                && Instant::now() >= deadline
+                && let Some(pending) = self.pending.take()
+                && self.screen_on
+            {
+                self.commit(pending);
             }
         }
     }
@@ -1407,10 +1325,7 @@ impl Engine {
                     self.screen_on = false;
                     self.pending = None;
                     self.store.log("Info", "screen off, detection paused");
-                    if !self.runtime.applied.is_empty() {
-                        let _lock = self.store.lock();
-                        self.revert_locked();
-                    }
+                    self.revert_guarded();
                     self.front = None;
                 }
             }
@@ -1424,11 +1339,11 @@ impl Engine {
                 if !self.screen_on {
                     return;
                 }
-                if let Some(at) = self.resolve_at {
-                    if at.elapsed() < RESOLVE_GAP {
-                        self.resolve_due = true;
-                        return;
-                    }
+                if let Some(at) = self.resolve_at
+                    && at.elapsed() < RESOLVE_GAP
+                {
+                    self.resolve_due = true;
+                    return;
                 }
                 self.resolve();
             }
@@ -1493,10 +1408,10 @@ impl Engine {
         if !wanted {
             return;
         }
-        if let Some(at) = self.warm_at {
-            if at.elapsed() < Duration::from_secs(1) {
-                return;
-            }
+        if let Some(at) = self.warm_at
+            && at.elapsed() < Duration::from_secs(1)
+        {
+            return;
         }
         self.warm_at = Some(Instant::now());
         let store = self.store.clone();
@@ -1504,7 +1419,7 @@ impl Engine {
     }
 
     fn assess(&mut self, package: &str, toast: bool) {
-        if !valid_package(package) || transient_package(package) {
+        if !usable_package(package) {
             return;
         }
         if self.profiles.is_empty() {
@@ -1635,6 +1550,14 @@ impl Engine {
         applied
     }
 
+    fn revert_guarded(&mut self) {
+        if self.runtime.applied.is_empty() {
+            return;
+        }
+        let _lock = self.store.lock();
+        self.revert_locked();
+    }
+
     fn revert_locked(&mut self) {
         let applied = std::mem::take(&mut self.runtime.applied);
         for entry in applied.iter().rev() {
@@ -1679,7 +1602,9 @@ fn daemon_pid(store: &Store) -> Option<u32> {
         return None;
     }
     if let Ok(cmdline) = fs::read(proc_dir.join("cmdline")) {
-        return String::from_utf8_lossy(&cmdline).contains("VinNet").then_some(pid);
+        return String::from_utf8_lossy(&cmdline)
+            .contains("VinNet")
+            .then_some(pid);
     }
     Some(pid)
 }
@@ -1694,7 +1619,7 @@ fn write_pid(store: &Store) {
 fn wait_boot() {
     for _ in 0..120 {
         if let Some(output) = run_command("getprop", &["sys.boot_completed"]) {
-            if String::from_utf8_lossy(&output.stdout).trim() == "1" {
+            if stdout_trim(&output) == "1" {
                 return;
             }
         } else {
@@ -1856,6 +1781,7 @@ fn test_tweak(store: &Store, id: &str, value: &str) -> String {
         return format!("FAIL:system reports {} instead of {}", live, value);
     }
     if !store.set_pref_locked(id, value) {
+        let _ = restore_prior(store, id, &prior);
         return "FAIL:save".to_string();
     }
     "OK".to_string()
@@ -1900,9 +1826,7 @@ fn cmd_pref(store: &Store, args: &[String]) {
             let result = if matches!(find_tweak(&id).map(|tweak| tweak.kind), Some(Kind::Legacy)) {
                 let prior = capture_prior(store, &id);
                 let output = match legacy(store, &["test-tweak", &id, &value]) {
-                    Some(output) if output.status.success() => {
-                        String::from_utf8_lossy(&output.stdout).trim().to_string()
-                    }
+                    Some(output) if output.status.success() => stdout_trim(&output),
                     Some(output) => {
                         let error = String::from_utf8_lossy(&output.stderr).trim().to_string();
                         format!(
@@ -2034,7 +1958,7 @@ fn usage() {
     println!("  start | stop | status | run");
     println!("  bootstrap");
     println!("  profile get | set <package> <Gaming|Multitasking|None> | clear <package>");
-    println!("  pref get <id> | set <id> <value> | clear <id> | test <id> <value> | result <id>");
+    println!("  pref get <id> | set <id> <value> | clear <id> | test <id> <value>");
     println!("  tweaks | foreground | state | revert | log [lines] | baseline");
     println!("  toast <message>");
 }
@@ -2088,6 +2012,15 @@ mod tests {
         assert_eq!(map.get("C").map(String::as_str), Some("line\nbreak"));
         let again = parse_flat(&serialize_flat(&map));
         assert_eq!(map, again);
+    }
+
+    #[test]
+    fn json_escapes_control_characters() {
+        let mut map = HashMap::new();
+        map.insert("K".to_string(), "bell\u{7} end".to_string());
+        let text = serialize_flat(&map);
+        assert!(text.contains("\\u0007"), "{}", text);
+        assert_eq!(parse_flat(&text), map);
     }
 
     #[test]
@@ -2167,7 +2100,10 @@ mod tests {
         assert!(store.set_profile("com.one.app", "Gaming"));
         assert!(store.set_profile("com.two.app", "Multitasking"));
         let profiles = store.profiles();
-        assert_eq!(profiles.get("com.one.app").map(String::as_str), Some("Gaming"));
+        assert_eq!(
+            profiles.get("com.one.app").map(String::as_str),
+            Some("Gaming")
+        );
         assert_eq!(
             profiles.get("com.two.app").map(String::as_str),
             Some("Multitasking")
