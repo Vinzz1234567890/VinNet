@@ -828,7 +828,7 @@ MonitorLatency="—" MonitorJitter="—" MonitorLoss=0 MonitorTimestamp=0
 Monitor() {
     local Timestamp="$1" Output Latency Jitter Loss Host RawOutput="" LastError=""
 
-    for Host in 1.1.1.1 1.0.0.1; do
+    for Host in 1.1.1.1 1.1.1.1; do
         Output=$(ping -c 1 -W 1 "$Host" 2>&1)
         case "$Output" in
             *"time="*)
