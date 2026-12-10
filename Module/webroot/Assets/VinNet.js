@@ -298,6 +298,13 @@ function UpdateNavigationIcons() {
     });
 }
 
+function FillHeader(Meta) {
+    HeaderTitle.dataset.i18n = Meta.Title;
+    HeaderDescription.dataset.i18n = Meta.Description;
+    HeaderTitle.textContent = T(Meta.Title);
+    HeaderDescription.textContent = T(Meta.Description);
+}
+
 function UpdateHeader(Meta) {
     if (!Meta) return;
     if (!HeaderTitle) HeaderTitle = document.querySelector('.HeaderTitle');
@@ -305,21 +312,15 @@ function UpdateHeader(Meta) {
     if (!HeaderTitle || !HeaderDescription) return;
     const HeaderText = HeaderTitle.parentElement;
     if (!HeaderText) {
-        HeaderTitle.dataset.i18n = Meta.Title;
-        HeaderDescription.dataset.i18n = Meta.Description;
-        HeaderTitle.textContent = T(Meta.Title);
-        HeaderDescription.textContent = T(Meta.Description);
+        FillHeader(Meta);
         return;
     }
     HeaderText.style.opacity = '0';
     clearTimeout(HeaderTimer);
     HeaderTimer = setTimeout(() => {
-        HeaderTitle.dataset.i18n = Meta.Title;
-        HeaderDescription.dataset.i18n = Meta.Description;
-        HeaderTitle.textContent = T(Meta.Title);
-        HeaderDescription.textContent = T(Meta.Description);
+        FillHeader(Meta);
         HeaderText.style.opacity = '1';
-    }, 160);
+    }, 150);
 }
 
 function SetActivePage(ID) {
