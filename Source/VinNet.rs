@@ -118,11 +118,9 @@ fn allowed_values(id: &str) -> Option<&'static [&'static str]> {
         "sfb",
     ];
     const BACKLOG: &[&str] = &["1000", "2000", "4000", "8000", "10000"];
-    const BUDGET: &[&str] = &["300+2000", "600+4000", "1200+8000"];
     match id {
         "QDISC" => Some(QDISC),
         "NetDev Max Backlog" => Some(BACKLOG),
-        "NetDev Budget + Budget Usecs" => Some(BUDGET),
         "IP Reach Disconnect"
         | "Wi-Fi Force Low Latency Mode"
         | "Network Avoid Bad Wi-Fi & Mobile Data Always ON"
@@ -133,7 +131,18 @@ fn allowed_values(id: &str) -> Option<&'static [&'static str]> {
     }
 }
 
+fn budget_allowed(value: &str) -> bool {
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    match value.split_once('+') {
+        Some((budget, usecs)) => digits(budget) && digits(usecs),
+        None => false,
+    }
+}
+
 fn value_allowed(id: &str, value: &str) -> bool {
+    if id == "NetDev Budget + Budget Usecs" {
+        return budget_allowed(value);
+    }
     allowed_values(id)
         .map(|values| values.contains(&value))
         .unwrap_or(false)
@@ -2307,6 +2316,9 @@ mod tests {
         assert!(value_allowed("QDISC", "cake"));
         assert!(!value_allowed("QDISC", "cake; rm -rf /"));
         assert!(value_allowed("NetDev Budget + Budget Usecs", "1200+8000"));
+        assert!(value_allowed("NetDev Budget + Budget Usecs", "300+8000"));
+        assert!(!value_allowed("NetDev Budget + Budget Usecs", "300"));
+        assert!(!value_allowed("NetDev Budget + Budget Usecs", "1+2+3"));
         assert!(!value_allowed("NetDev Max Backlog", "999"));
         assert!(value_allowed("Wi-Fi Scan Throttle", "ON"));
     }
