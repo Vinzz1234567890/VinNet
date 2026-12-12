@@ -1,13 +1,14 @@
 use std::collections::{HashMap, VecDeque};
+use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -148,14 +149,26 @@ fn value_allowed(id: &str, value: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn push_utf8_lossy(out: &mut String, bytes: &[u8]) {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => out.push_str(text),
+        Err(_) => out.push_str(&String::from_utf8_lossy(bytes)),
+    }
+}
+
 fn read_json_string(bytes: &[u8], start: usize) -> (String, usize) {
     let mut value = String::new();
     let mut i = start + 1;
+    let mut chunk = i;
     while i < bytes.len() {
         match bytes[i] {
             b'\\' => {
+                if i > chunk {
+                    push_utf8_lossy(&mut value, &bytes[chunk..i]);
+                }
                 if i + 1 >= bytes.len() {
                     i += 1;
+                    chunk = i;
                     break;
                 }
                 match bytes[i + 1] {
@@ -182,18 +195,31 @@ fn read_json_string(bytes: &[u8], start: usize) -> (String, usize) {
                             value.push(ch);
                         }
                         i += 2 + used;
+                        chunk = i;
                         continue;
                     }
                     other => value.push(other as char),
                 }
                 i += 2;
+                chunk = i;
             }
-            b'"' => return (value, i + 1),
-            other => {
-                value.push(other as char);
-                i += 1;
+            b'"' => {
+                if chunk == start + 1 {
+                    return (String::from_utf8_lossy(&bytes[chunk..i]).into_owned(), i + 1);
+                }
+                if i > chunk {
+                    push_utf8_lossy(&mut value, &bytes[chunk..i]);
+                }
+                return (value, i + 1);
             }
+            _ => i += 1,
         }
+    }
+    if chunk == start + 1 {
+        return (String::from_utf8_lossy(&bytes[chunk..i]).into_owned(), i);
+    }
+    if i > chunk {
+        push_utf8_lossy(&mut value, &bytes[chunk..i]);
     }
     (value, i)
 }
@@ -249,8 +275,11 @@ fn parse_flat(text: &str) -> HashMap<String, String> {
     map
 }
 
-fn escape_json(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
+fn push_json_escaped(out: &mut String, value: &str) {
+    if !value.bytes().any(|b| b < b' ' || b == b'"' || b == b'\\') {
+        out.push_str(value);
+        return;
+    }
     for ch in value.chars() {
         match ch {
             '"' => out.push_str("\\\""),
@@ -258,21 +287,35 @@ fn escape_json(value: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            other if other < ' ' => out.push_str(&format!("\\u{:04x}", other as u32)),
+            other if other < ' ' => {
+                let _ = write!(out, "\\u{:04x}", other as u32);
+            }
             other => out.push(other),
         }
     }
-    out
 }
 
 fn serialize_flat(map: &HashMap<String, String>) -> String {
-    let mut keys: Vec<&String> = map.keys().collect();
-    keys.sort();
-    let body: Vec<String> = keys
-        .into_iter()
-        .map(|key| format!("\"{}\":\"{}\"", escape_json(key), escape_json(&map[key])))
-        .collect();
-    format!("{{{}}}\n", body.join(","))
+    let mut keys: Vec<&str> = map.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    let cap = 3 + keys
+        .iter()
+        .map(|key| key.len() + map[*key].len() + 6)
+        .sum::<usize>();
+    let mut out = String::with_capacity(cap);
+    out.push('{');
+    for (idx, key) in keys.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        out.push('"');
+        push_json_escaped(&mut out, key);
+        out.push_str("\":\"");
+        push_json_escaped(&mut out, &map[*key]);
+        out.push('"');
+    }
+    out.push_str("}\n");
+    out
 }
 
 struct LogLock {
@@ -285,16 +328,67 @@ impl Drop for LogLock {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+fn stamp_from_meta(meta: &fs::Metadata) -> FileStamp {
+    #[cfg(unix)]
+    let ino = {
+        use std::os::unix::fs::MetadataExt;
+        meta.ino()
+    };
+    FileStamp {
+        len: meta.len(),
+        modified: meta.modified().ok(),
+        #[cfg(unix)]
+        ino,
+    }
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    fs::metadata(path).ok().map(|meta| stamp_from_meta(&meta))
+}
+
+#[derive(Default)]
+struct PrefCache {
+    valid: bool,
+    stamp: Option<FileStamp>,
+    map: HashMap<String, String>,
+    log_rank: u8,
+    log_cap: usize,
+}
+
+impl PrefCache {
+    fn update(&mut self, stamp: Option<FileStamp>, map: HashMap<String, String>) {
+        self.log_rank = level_rank(map.get("LogLevel").map(String::as_str).unwrap_or("Error"));
+        self.log_cap = log_buffer_cap(map.get("LogBuffer").map(String::as_str));
+        self.stamp = stamp;
+        self.map = map;
+        self.valid = true;
+    }
+}
+
 #[derive(Clone)]
 struct Store {
     dir: PathBuf,
+    pref_cache: Arc<Mutex<PrefCache>>,
 }
 
 impl Store {
     fn new() -> Store {
         let dir = std::env::var("VINNET_CORE").unwrap_or_else(|_| CORE_DEFAULT.to_string());
+        Store::with_dir(PathBuf::from(dir))
+    }
+
+    fn with_dir(dir: PathBuf) -> Store {
         let store = Store {
-            dir: PathBuf::from(dir),
+            dir,
+            pref_cache: Arc::new(Mutex::new(PrefCache::default())),
         };
         let _ = fs::create_dir_all(&store.dir);
         store
@@ -304,19 +398,56 @@ impl Store {
         self.dir.join(name)
     }
 
-    fn read_map(&self, name: &str) -> HashMap<String, String> {
+    fn with_prefs<T>(&self, read: impl FnOnce(&PrefCache) -> T) -> T {
+        let path = self.path(PREF_FILE);
+        let current = file_stamp(&path);
+        let mut guard = self.pref_cache.lock().unwrap_or_else(|err| err.into_inner());
+        if !guard.valid || guard.stamp != current {
+            let (stamp, map) = match File::open(&path) {
+                Ok(mut file) => {
+                    let stamp = file.metadata().ok().map(|meta| stamp_from_meta(&meta));
+                    let mut text = String::new();
+                    let map = match file.read_to_string(&mut text) {
+                        Ok(_) => parse_flat(&text),
+                        Err(_) => HashMap::new(),
+                    };
+                    (stamp, map)
+                }
+                Err(_) => (None, HashMap::new()),
+            };
+            guard.update(stamp, map);
+        }
+        read(&guard)
+    }
+
+    fn read_map_raw(&self, name: &str) -> HashMap<String, String> {
         fs::read_to_string(self.path(name))
             .map(|text| parse_flat(&text))
             .unwrap_or_default()
     }
 
+    fn read_map(&self, name: &str) -> HashMap<String, String> {
+        if name == PREF_FILE {
+            self.with_prefs(|cache| cache.map.clone())
+        } else {
+            self.read_map_raw(name)
+        }
+    }
+
     fn write_map(&self, name: &str, map: &HashMap<String, String>) -> bool {
-        atomic_write(&self.path(name), serialize_flat(map).as_bytes())
+        let path = self.path(name);
+        let ok = atomic_write(&path, serialize_flat(map).as_bytes());
+        if ok && name == PREF_FILE {
+            let stamp = file_stamp(&path);
+            let mut guard = self.pref_cache.lock().unwrap_or_else(|err| err.into_inner());
+            guard.update(stamp, map.clone());
+        }
+        ok
     }
 
     fn update_map(&self, name: &str, change: impl FnOnce(&mut HashMap<String, String>)) -> bool {
         let _lock = self.lock();
-        let mut map = self.read_map(name);
+        let mut map = self.read_map_raw(name);
         change(&mut map);
         self.write_map(name, &map)
     }
@@ -330,10 +461,16 @@ impl Store {
     }
 
     fn pref(&self, id: &str) -> Option<String> {
-        let map = self.read_map(PREF_FILE);
-        map.get(&format!("Pref:{}", id))
-            .or_else(|| map.get(id))
-            .cloned()
+        let mut prefixed = String::with_capacity(5 + id.len());
+        prefixed.push_str("Pref:");
+        prefixed.push_str(id);
+        self.with_prefs(|cache| {
+            cache
+                .map
+                .get(&prefixed)
+                .or_else(|| cache.map.get(id))
+                .cloned()
+        })
     }
 
     fn set_pref(&self, id: &str, value: &str) -> bool {
@@ -344,7 +481,7 @@ impl Store {
     }
 
     fn set_pref_locked(&self, id: &str, value: &str) -> bool {
-        let mut map = self.read_map(PREF_FILE);
+        let mut map = self.read_map_raw(PREF_FILE);
         map.insert(format!("Pref:{}", id), value.to_string());
         map.remove(id);
         self.write_map(PREF_FILE, &map)
@@ -358,22 +495,30 @@ impl Store {
     }
 
     fn language(&self) -> String {
-        self.read_map(PREF_FILE)
-            .get("Language")
-            .cloned()
-            .unwrap_or_else(|| "English".to_string())
+        self.with_prefs(|cache| {
+            cache
+                .map
+                .get("Language")
+                .cloned()
+                .unwrap_or_else(|| "English".to_string())
+        })
     }
 
     fn profiles(&self) -> HashMap<String, String> {
-        self.read_map(PREF_FILE)
-            .into_iter()
-            .filter_map(|(key, value)| {
-                key.strip_prefix("Profile:")
-                    .filter(|package| valid_package(package))
-                    .map(|package| (package.to_string(), value))
-            })
-            .filter(|(_, value)| value == "Gaming" || value == "Multitasking")
-            .collect()
+        self.with_prefs(|cache| {
+            cache
+                .map
+                .iter()
+                .filter_map(|(key, value)| {
+                    if value != "Gaming" && value != "Multitasking" {
+                        return None;
+                    }
+                    key.strip_prefix("Profile:")
+                        .filter(|package| valid_package(package))
+                        .map(|package| (package.to_string(), value.clone()))
+                })
+                .collect()
+        })
     }
 
     fn set_profile(&self, package: &str, profile: &str) -> bool {
@@ -388,9 +533,10 @@ impl Store {
     }
 
     fn log(&self, level: &str, message: &str) {
-        let map = self.read_map(PREF_FILE);
-        let threshold = level_rank(map.get("LogLevel").map(String::as_str).unwrap_or("Error"));
-        if level_rank(level) > threshold {
+        let (should_log, cap) = self.with_prefs(|cache| {
+            (level_rank(level) <= cache.log_rank, cache.log_cap)
+        });
+        if !should_log {
             return;
         }
         let stamp = stamp_text();
@@ -419,17 +565,10 @@ impl Store {
             let letter = level.chars().next().unwrap_or('I');
             let _ = writeln!(file, "[{}] {} {}", stamp, letter, message);
         }
-        self.trim_log(&map);
+        self.trim_log_cap(cap);
     }
 
-    fn trim_log(&self, map: &HashMap<String, String>) {
-        let cap = match map.get("LogBuffer").map(String::as_str) {
-            Some("2k") => 2048,
-            Some("8k") => 8192,
-            Some("128k") => 131072,
-            Some("512k") => 524288,
-            _ => 32768,
-        };
+    fn trim_log_cap(&self, cap: usize) {
         let path = self.path(LOG_FILE);
         let Ok(meta) = fs::metadata(&path) else {
             return;
@@ -450,6 +589,16 @@ impl Store {
     }
 }
 
+fn log_buffer_cap(value: Option<&str>) -> usize {
+    match value {
+        Some("2k") => 2048,
+        Some("8k") => 8192,
+        Some("128k") => 131072,
+        Some("512k") => 524288,
+        _ => 32768,
+    }
+}
+
 fn level_rank(level: &str) -> u8 {
     match level {
         "Off" => 0,
@@ -459,14 +608,16 @@ fn level_rank(level: &str) -> u8 {
     }
 }
 
-fn atomic_write(path: &Path, data: &[u8]) -> bool {
+fn atomic_write_opt(path: &Path, data: &[u8], sync: bool) -> bool {
     let temporary = path.with_extension(format!("tmp{}", std::process::id()));
     let result = (|| -> std::io::Result<()> {
         let mut file = File::create(&temporary)?;
         file.write_all(data)?;
-        file.sync_all()?;
+        if sync {
+            file.sync_all()?;
+        }
         fs::rename(&temporary, path)?;
-        if let Some(parent) = path.parent() {
+        if sync && let Some(parent) = path.parent() {
             let _ = File::open(parent).and_then(|dir| dir.sync_all());
         }
         Ok(())
@@ -475,6 +626,10 @@ fn atomic_write(path: &Path, data: &[u8]) -> bool {
         let _ = fs::remove_file(&temporary);
     }
     result.is_ok()
+}
+
+fn atomic_write(path: &Path, data: &[u8]) -> bool {
+    atomic_write_opt(path, data, true)
 }
 
 struct FileLock {
@@ -601,22 +756,22 @@ fn load_runtime(store: &Store) -> Runtime {
     runtime
 }
 
-fn save_runtime(store: &Store, runtime: &Runtime) {
-    let mut text = String::new();
+fn save_runtime_mode(store: &Store, runtime: &Runtime, sync: bool) {
+    let mut text = String::with_capacity(32 + runtime.applied.len() * 64);
     if let Some(package) = &runtime.package {
-        text.push_str(&format!("package={}\n", package));
+        let _ = writeln!(text, "package={}", package);
     }
     if let Some(profile) = &runtime.profile {
-        text.push_str(&format!("profile={}\n", profile));
+        let _ = writeln!(text, "profile={}", profile);
     }
     for applied in &runtime.applied {
-        text.push_str(&format!(
-            "apply={}|{}\n",
-            applied.id,
-            applied.prior.encode()
-        ));
+        let _ = writeln!(text, "apply={}|{}", applied.id, applied.prior.encode());
     }
-    let _ = atomic_write(&store.path("Runtime.state"), text.as_bytes());
+    let _ = atomic_write_opt(&store.path("Runtime.state"), text.as_bytes(), sync);
+}
+
+fn save_runtime(store: &Store, runtime: &Runtime) {
+    save_runtime_mode(store, runtime, true);
 }
 
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(5);
@@ -628,6 +783,7 @@ struct Monitor {
     loss: VecDeque<bool>,
     last_values: Option<(i64, i64, usize)>,
     last_write: Option<Instant>,
+    prefix_cache: Option<(Option<FileStamp>, String)>,
 }
 
 impl Monitor {
@@ -637,6 +793,7 @@ impl Monitor {
             loss: VecDeque::with_capacity(LOSS_WINDOW),
             last_values: None,
             last_write: None,
+            prefix_cache: None,
         }
     }
 
@@ -652,41 +809,42 @@ impl Monitor {
             .unwrap_or(false)
     }
 
-    fn tick(&mut self, store: &Store) {
-        if let Some(last) = self.last {
-            if last.elapsed() < SAMPLE_INTERVAL {
-                return;
-            }
+    fn push_sample(&mut self, ok: bool) {
+        if self.loss.len() == LOSS_WINDOW {
+            self.loss.pop_front();
         }
-        self.last = Some(Instant::now());
+        self.loss.push_back(ok);
+    }
+
+    fn tick(&mut self, store: &Store) {
         if !self.heartbeat(store) {
+            self.last = None;
             return;
         }
+        if let Some(last) = self.last
+            && last.elapsed() < SAMPLE_INTERVAL
+        {
+            return;
+        }
+        self.last = Some(Instant::now());
 
-        let mut rtts: Vec<f64> = Vec::new();
-        for host in ["1.1.1.1", "1.0.0.1"] {
-            let rtt = ping_once(host);
-            self.loss.push_back(rtt.is_some());
-            if self.loss.len() > LOSS_WINDOW {
-                self.loss.pop_front();
-            }
-            if let Some(value) = rtt {
-                rtts.push(value);
-            }
+        let (rtts, count) = ping_pair("1.1.1.1");
+        for _ in 0..count {
+            self.push_sample(true);
+        }
+        for _ in count..2 {
+            self.push_sample(false);
         }
 
-        let failures = self.loss.iter().filter(|ok| !**ok).count();
-        let loss = if self.loss.is_empty() {
-            0
-        } else {
-            failures * 100 / self.loss.len()
-        };
-        if rtts.is_empty() {
+        if count == 0 {
             store.log("Debug", "monitor | no reply");
             return;
         }
-        let latency = (rtts.iter().sum::<f64>() / rtts.len() as f64).round() as i64;
-        let jitter = if rtts.len() > 1 {
+        let failures = self.loss.iter().filter(|ok| !**ok).count();
+        let loss = failures * 100 / self.loss.len();
+        let sum: f64 = rtts[..count].iter().sum();
+        let latency = (sum / count as f64).round() as i64;
+        let jitter = if count > 1 {
             (rtts[1] - rtts[0]).abs().round() as i64
         } else {
             0
@@ -698,7 +856,7 @@ impl Monitor {
             .map(|at| at.elapsed() >= Duration::from_secs(20))
             .unwrap_or(true);
         if due || self.last_values != Some(values) {
-            write_metrics(store, latency, jitter, loss);
+            self.write_metrics(store, latency, jitter, loss);
             self.last_values = Some(values);
             self.last_write = Some(Instant::now());
         }
@@ -710,46 +868,79 @@ impl Monitor {
             ),
         );
     }
-}
 
-fn write_metrics(store: &Store, latency: i64, jitter: i64, loss: usize) {
-    let text = fs::read_to_string(store.path("Data.json")).unwrap_or_default();
-    let inner = text
-        .find(",\"Latency\"")
-        .map(|idx| text[..idx].trim_start_matches('{').to_string())
-        .unwrap_or_default();
-    let body = if inner.is_empty() {
-        String::new()
-    } else {
-        format!("{},", inner)
-    };
-    let json = format!(
-        "{{{}\"Latency\":{},\"Jitter\":{},\"Loss\":{},\"Timestamp\":{}}}\n",
-        body,
-        latency,
-        jitter,
-        loss,
-        epoch()
-    );
-    let _ = atomic_write(&store.path("Data.json"), json.as_bytes());
-}
-
-fn ping_once(host: &str) -> Option<f64> {
-    let output = Command::new("/system/bin/ping")
-        .args(["-c", "1", "-W", "1", host])
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
+    fn next_due(&self) -> Option<Duration> {
+        self.last
+            .map(|at| SAMPLE_INTERVAL.saturating_sub(at.elapsed()))
     }
+
+    fn write_metrics(&mut self, store: &Store, latency: i64, jitter: i64, loss: usize) {
+        let path = store.path("Data.json");
+        let stamp = file_stamp(&path);
+        let prefix = match &self.prefix_cache {
+            Some((cached_stamp, cached_prefix)) if *cached_stamp == stamp => cached_prefix.clone(),
+            _ => {
+                let text = fs::read_to_string(&path).unwrap_or_default();
+                let inner = text
+                    .find(",\"Latency\"")
+                    .map(|idx| text[..idx].trim_start_matches('{'))
+                    .unwrap_or("");
+                if inner.is_empty() {
+                    String::new()
+                } else {
+                    format!("{},", inner)
+                }
+            }
+        };
+        let mut json = String::with_capacity(prefix.len() + 72);
+        let _ = write!(
+            json,
+            "{{{}\"Latency\":{},\"Jitter\":{},\"Loss\":{},\"Timestamp\":{}}}\n",
+            prefix,
+            latency,
+            jitter,
+            loss,
+            epoch()
+        );
+        if atomic_write(&path, json.as_bytes()) {
+            self.prefix_cache = Some((file_stamp(&path), prefix));
+        }
+    }
+}
+
+fn parse_ping_rtts(text: &str) -> ([f64; 2], usize) {
+    let mut rtts = [0.0; 2];
+    let mut count = 0;
+    for line in text.lines() {
+        let Some(pos) = line.find("time=") else {
+            continue;
+        };
+        let rest = &line[pos + 5..];
+        let end = rest
+            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .unwrap_or(rest.len());
+        if let Ok(value) = rest[..end].parse::<f64>() {
+            rtts[count] = value;
+            count += 1;
+            if count == 2 {
+                break;
+            }
+        }
+    }
+    (rtts, count)
+}
+
+fn ping_pair(host: &str) -> ([f64; 2], usize) {
+    let Ok(output) = Command::new("/system/bin/ping")
+        .args(["-c", "2", "-W", "1", host])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return ([0.0; 2], 0);
+    };
     let text = String::from_utf8_lossy(&output.stdout);
-    let start = text.find("time=")? + 5;
-    let rest = &text[start..];
-    let end = rest
-        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
-        .unwrap_or(rest.len());
-    rest[..end].parse().ok()
+    parse_ping_rtts(&text)
 }
 
 fn stdout_trim(output: &Output) -> String {
@@ -1017,12 +1208,15 @@ fn baseline_path(store: &Store) -> PathBuf {
     store.path("Baseline.state")
 }
 
+fn has_baseline_id(text: &str, id: &str) -> bool {
+    text.lines()
+        .any(|line| line.strip_prefix(id).is_some_and(|rest| rest.starts_with('|')))
+}
+
 fn record_baseline(store: &Store, id: &str, prior: &Prior) {
     let path = baseline_path(store);
     if let Ok(text) = fs::read_to_string(&path)
-        && text
-            .lines()
-            .any(|line| line.starts_with(&format!("{}|", id)))
+        && has_baseline_id(&text, id)
     {
         return;
     }
@@ -1076,48 +1270,77 @@ fn package_from_text(text: &str) -> Option<String> {
     None
 }
 
+fn stream_lines<T>(
+    program: &str,
+    args: &[&str],
+    mut check: impl FnMut(&str) -> Option<T>,
+) -> Option<T> {
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let stdout = child.stdout.take()?;
+    let mut reader = BufReader::new(stdout);
+    let mut buf = Vec::with_capacity(256);
+    let mut found = None;
+    loop {
+        buf.clear();
+        if reader.read_until(b'\n', &mut buf).unwrap_or(0) == 0 {
+            break;
+        }
+        let line = String::from_utf8_lossy(&buf);
+        let line = line.trim_end_matches(&['\r', '\n'][..]);
+        if let Some(value) = check(line) {
+            found = Some(value);
+            break;
+        }
+    }
+    drop(reader);
+    if found.is_some() {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    found
+}
+
 fn top_package() -> Option<String> {
-    if let Some(output) = run_command("dumpsys", &["activity", "activities"])
-        && output.status.success()
-    {
-        for line in String::from_utf8_lossy(&output.stdout).lines() {
-            if (line.contains("topResumedActivity")
-                || line.contains("mResumedActivity")
-                || line.contains("topVisibleActivity"))
-                && let Some(package) = package_from_text(line)
-            {
-                return Some(package);
-            }
+    if let Some(package) = stream_lines("dumpsys", &["activity", "activities"], |line| {
+        if line.contains("topResumedActivity")
+            || line.contains("mResumedActivity")
+            || line.contains("topVisibleActivity")
+        {
+            package_from_text(line)
+        } else {
+            None
         }
+    }) {
+        return Some(package);
     }
-    if let Some(output) = run_command("dumpsys", &["window", "windows"])
-        && output.status.success()
-    {
-        for line in String::from_utf8_lossy(&output.stdout).lines() {
-            if (line.contains("mCurrentFocus") || line.contains("mFocusedApp"))
-                && let Some(package) = package_from_text(line)
-            {
-                return Some(package);
-            }
+    stream_lines("dumpsys", &["window", "windows"], |line| {
+        if line.contains("mCurrentFocus") || line.contains("mFocusedApp") {
+            package_from_text(line)
+        } else {
+            None
         }
-    }
-    None
+    })
 }
 
 fn screen_on() -> bool {
-    if let Some(output) = run_command("dumpsys", &["power"]) {
-        for line in String::from_utf8_lossy(&output.stdout).lines() {
-            if line.contains("Display Power") || line.contains("mWakefulness=") {
-                if line.contains("state=OFF") || line.contains("Asleep") {
-                    return false;
-                }
-                if line.contains("state=ON") || line.contains("Awake") {
-                    return true;
-                }
+    stream_lines("dumpsys", &["power"], |line| {
+        if line.contains("Display Power") || line.contains("mWakefulness=") {
+            if line.contains("state=OFF") || line.contains("Asleep") {
+                return Some(false);
+            }
+            if line.contains("state=ON") || line.contains("Awake") {
+                return Some(true);
             }
         }
-    }
-    true
+        None
+    })
+    .unwrap_or(true)
 }
 
 enum Event {
@@ -1184,10 +1407,16 @@ fn toast_text(store: &Store, profile: &str) -> String {
 
 const OVERLAY_PACKAGE: &str = "org.VinNet.Toast";
 
-fn overlay_apk() -> Option<PathBuf> {
+static OVERLAY_READY: AtomicBool = AtomicBool::new(false);
+static OVERLAY_PROBED_AT: AtomicU64 = AtomicU64::new(0);
+static QUIET_DONE: AtomicBool = AtomicBool::new(false);
+static OVERLAY_APK: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+
+fn overlay_apk_uncached() -> Option<PathBuf> {
     let output = Command::new("/system/bin/pm")
         .args(["path", OVERLAY_PACKAGE])
         .stdin(Stdio::null())
+        .stderr(Stdio::null())
         .output()
         .ok()?;
     if !output.status.success() {
@@ -1198,27 +1427,44 @@ fn overlay_apk() -> Option<PathBuf> {
     if path.exists() { Some(path) } else { None }
 }
 
-static OVERLAY_READY: AtomicBool = AtomicBool::new(false);
-static OVERLAY_PROBED_AT: AtomicU64 = AtomicU64::new(0);
+fn overlay_apk() -> Option<PathBuf> {
+    let cell = OVERLAY_APK.get_or_init(|| Mutex::new(None));
+    let guard = cell.lock().unwrap_or_else(|err| err.into_inner());
+    if let Some(path) = guard.as_ref()
+        && path.exists()
+    {
+        return Some(path.clone());
+    }
+    drop(guard);
+    let found = overlay_apk_uncached();
+    if let Some(ref path) = found {
+        let mut guard = cell.lock().unwrap_or_else(|err| err.into_inner());
+        *guard = Some(path.clone());
+        OVERLAY_READY.store(true, Ordering::Relaxed);
+    }
+    found
+}
+
+fn overlay_probe_cooldown_active() -> bool {
+    if OVERLAY_READY.load(Ordering::Relaxed) {
+        return false;
+    }
+    let last = OVERLAY_PROBED_AT.load(Ordering::Relaxed);
+    last != 0 && epoch().saturating_sub(last) < 30
+}
 
 fn probe_overlay_ready() {
-    if OVERLAY_READY.load(Ordering::Relaxed) {
+    if OVERLAY_READY.load(Ordering::Relaxed) || overlay_probe_cooldown_active() {
         return;
     }
-    let now = epoch();
-    let last = OVERLAY_PROBED_AT.load(Ordering::Relaxed);
-    if last != 0 && now.saturating_sub(last) < 30 {
-        return;
+    OVERLAY_PROBED_AT.store(epoch(), Ordering::Relaxed);
+    let found = overlay_apk_uncached();
+    let ready = found.is_some();
+    if let Some(path) = found {
+        let cell = OVERLAY_APK.get_or_init(|| Mutex::new(None));
+        let mut guard = cell.lock().unwrap_or_else(|err| err.into_inner());
+        *guard = Some(path);
     }
-    OVERLAY_PROBED_AT.store(now, Ordering::Relaxed);
-    let ready = Command::new("/system/bin/pm")
-        .args(["path", OVERLAY_PACKAGE])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false);
     OVERLAY_READY.store(ready, Ordering::Relaxed);
 }
 
@@ -1238,7 +1484,11 @@ fn wait_bounded(mut child: Child, limit: Duration) {
 }
 
 fn quiet_overlay_notification() {
+    if QUIET_DONE.swap(true, Ordering::Relaxed) {
+        return;
+    }
     let Some(apk) = overlay_apk() else {
+        QUIET_DONE.store(false, Ordering::Relaxed);
         return;
     };
     let child = match Command::new("/system/bin/app_process")
@@ -1251,7 +1501,10 @@ fn quiet_overlay_notification() {
         .spawn()
     {
         Ok(child) => child,
-        Err(_) => return,
+        Err(_) => {
+            QUIET_DONE.store(false, Ordering::Relaxed);
+            return;
+        }
     };
     wait_bounded(child, Duration::from_millis(1500));
 }
@@ -1259,6 +1512,9 @@ fn quiet_overlay_notification() {
 fn warm_toast(store: &Store) {
     let started = Instant::now();
     probe_overlay_ready();
+    if !OVERLAY_READY.load(Ordering::Relaxed) {
+        return;
+    }
     quiet_overlay_notification();
     let mut warm = Command::new("/system/bin/am");
     warm.args(["broadcast", "-a", "org.VinNet.Toast.WARM"])
@@ -1372,9 +1628,7 @@ impl Engine {
         let mut logcat: Option<Child> = None;
         let mut receiver: Option<Receiver<String>> = None;
         let mut retry_at = Instant::now();
-        let mut map_mtime = fs::metadata(self.store.path(PREF_FILE))
-            .and_then(|meta| meta.modified())
-            .ok();
+        let mut map_stamp = file_stamp(&self.store.path(PREF_FILE));
         let mut map_checked = Instant::now();
         let mut monitor = Monitor::new();
 
@@ -1382,11 +1636,9 @@ impl Engine {
             monitor.tick(&self.store);
             if map_checked.elapsed() >= Duration::from_secs(5) {
                 map_checked = Instant::now();
-                let mtime = fs::metadata(self.store.path(PREF_FILE))
-                    .and_then(|meta| meta.modified())
-                    .ok();
-                if mtime != map_mtime {
-                    map_mtime = mtime;
+                let stamp = file_stamp(&self.store.path(PREF_FILE));
+                if stamp != map_stamp {
+                    map_stamp = stamp;
                     let next = self.store.profiles();
                     if next != self.profiles {
                         self.profiles = next;
@@ -1411,7 +1663,11 @@ impl Engine {
                     let _ = child.wait();
                 }
                 receiver = None;
-                thread::sleep(Duration::from_secs(2));
+                let mut wait = Duration::from_secs(5).saturating_sub(map_checked.elapsed());
+                if let Some(due) = monitor.next_due() {
+                    wait = wait.min(due);
+                }
+                thread::sleep(wait);
                 continue;
             }
 
@@ -1441,11 +1697,23 @@ impl Engine {
             }
 
             if let Some(incoming) = &receiver {
-                let wait = if self.pending.is_some() || self.resolve_due {
-                    Duration::from_millis(200)
-                } else {
-                    Duration::from_millis(2000)
-                };
+                let mut wait = Duration::from_secs(5).saturating_sub(map_checked.elapsed());
+                if let Some(due) = monitor.next_due() {
+                    wait = wait.min(due);
+                }
+                if self.screen_on {
+                    if self.resolve_due {
+                        let until_resolve = self
+                            .resolve_at
+                            .map(|at| RESOLVE_GAP.saturating_sub(at.elapsed()))
+                            .unwrap_or(Duration::ZERO);
+                        wait = wait.min(until_resolve);
+                    }
+                    if let Some(pending) = &self.pending {
+                        let until_commit = pending.deadline.saturating_duration_since(Instant::now());
+                        wait = wait.min(until_commit);
+                    }
+                }
                 match incoming.recv_timeout(wait) {
                     Ok(line) => {
                         if let Some(event) = parse_event(&line) {
@@ -1463,7 +1731,12 @@ impl Engine {
                     }
                 }
             } else {
-                thread::sleep(Duration::from_millis(500));
+                let poll = if self.screen_on {
+                    Duration::from_millis(500)
+                } else {
+                    Duration::from_secs(2)
+                };
+                thread::sleep(poll);
             }
 
             if self.screen_on && self.resolve_due {
@@ -1581,7 +1854,7 @@ impl Engine {
     }
 
     fn warm(&mut self, wanted: bool) {
-        if !wanted {
+        if !wanted || overlay_probe_cooldown_active() {
             return;
         }
         if let Some(at) = self.warm_at
@@ -1633,7 +1906,8 @@ impl Engine {
         }
         {
             let _lock = self.store.lock();
-            if !self.runtime.applied.is_empty() {
+            let reverted = !self.runtime.applied.is_empty();
+            if reverted {
                 self.revert_locked();
             }
             match desired {
@@ -1651,9 +1925,13 @@ impl Engine {
                     );
                 }
                 None => {
+                    let cleared =
+                        self.runtime.profile.is_some() || self.runtime.package.is_some();
                     self.runtime.profile = None;
                     self.runtime.package = None;
-                    save_runtime(&self.store, &self.runtime);
+                    if !reverted && cleared {
+                        save_runtime(&self.store, &self.runtime);
+                    }
                     if had_profile {
                         self.store
                             .log("Info", &format!("profile cleared for {}", package));
@@ -1665,6 +1943,9 @@ impl Engine {
 
     fn apply_class(&mut self, profile: &str) -> usize {
         let mut applied = 0;
+        let baseline_file_path = baseline_path(&self.store);
+        let mut baseline_text = fs::read_to_string(&baseline_file_path).unwrap_or_default();
+        let mut baseline_file: Option<File> = None;
         for tweak in TWEAKS {
             if tweak.class.as_str() != profile {
                 continue;
@@ -1690,12 +1971,24 @@ impl Engine {
                     continue;
                 }
             };
-            record_baseline(&self.store, tweak.id, &prior);
+            if !has_baseline_id(&baseline_text, tweak.id) {
+                if baseline_file.is_none() {
+                    baseline_file = OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&baseline_file_path)
+                        .ok();
+                }
+                if let Some(file) = baseline_file.as_mut() {
+                    let _ = writeln!(file, "{}|{}", tweak.id, prior.encode());
+                }
+                let _ = writeln!(baseline_text, "{}|{}", tweak.id, prior.encode());
+            }
             self.runtime.applied.push(Applied {
                 id: tweak.id.to_string(),
                 prior: prior.clone(),
             });
-            save_runtime(&self.store, &self.runtime);
+            save_runtime_mode(&self.store, &self.runtime, false);
 
             match apply_tweak(&self.store, tweak.id, &value, "all") {
                 Ok(()) => {
@@ -2324,11 +2617,46 @@ mod tests {
     }
 
     #[test]
-    fn set_profile_preserves_other_apps() {
+    fn json_preserves_utf8_and_fast_path() {
+        let mut map = HashMap::new();
+        map.insert("App".to_string(), "Café 🎮".to_string());
+        map.insert("Mix".to_string(), "a\"b\\c café\nend".to_string());
+        let text = serialize_flat(&map);
+        assert_eq!(parse_flat(&text), map);
+    }
+
+    #[test]
+    fn ping_parser_handles_zero_one_two_replies() {
+        let two = "\
+PING 1.1.1.1 (1.1.1.1) 56(84) bytes of data.
+64 bytes from 1.1.1.1: icmp_seq=1 ttl=57 time=18.4 ms
+64 bytes from 1.1.1.1: icmp_seq=2 ttl=57 time=21.2 ms
+
+--- 1.1.1.1 ping statistics ---
+2 packets transmitted, 2 received, 0% packet loss, time 1001ms
+";
+        let (rtts, count) = parse_ping_rtts(two);
+        assert_eq!(count, 2);
+        assert_eq!(rtts, [18.4, 21.2]);
+
+        let one = "\
+64 bytes from 1.1.1.1: icmp_seq=1 ttl=57 time=12.6 ms
+2 packets transmitted, 1 received, 50% packet loss, time 1001ms
+";
+        let (rtts, count) = parse_ping_rtts(one);
+        assert_eq!(count, 1);
+        assert_eq!(rtts[0], 12.6);
+
+        let none = "2 packets transmitted, 0 received, 100% packet loss, time 1001ms\n";
+        let (_, count) = parse_ping_rtts(none);
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn set_profile_preserves_other_apps_and_refreshes_cache() {
         let dir = std::env::temp_dir().join(format!("vinnet_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let store = Store { dir: dir.clone() };
+        let store = Store::with_dir(dir.clone());
         assert!(store.set_profile("com.one.app", "Gaming"));
         assert!(store.set_profile("com.two.app", "Multitasking"));
         let profiles = store.profiles();
@@ -2347,6 +2675,16 @@ mod tests {
             after.get("com.two.app").map(String::as_str),
             Some("Multitasking")
         );
+
+        assert!(store.set_pref("QDISC", "cake"));
+        assert_eq!(store.pref("QDISC").as_deref(), Some("cake"));
+        let mut external = store.read_map_raw(PREF_FILE);
+        external.insert("Language".to_string(), "Indonesian".to_string());
+        assert!(atomic_write(
+            &store.path(PREF_FILE),
+            serialize_flat(&external).as_bytes()
+        ));
+        assert_eq!(store.language(), "Indonesian");
         let _ = fs::remove_dir_all(&dir);
     }
 }
