@@ -589,7 +589,7 @@ function FetchMonitor() {
 async function SampleMonitor() {
     let Raw = '';
     try {
-        Raw = await exec(`touch ${Core}/Daemon.pid; cat ${Core}/Data.json 2>/dev/null; echo '#PID'; cat ${Core}/Daemon.pid 2>/dev/null; true`, true, 5000);
+        Raw = await exec(`rm -f ${Core}/.UIHidden; touch ${Core}/Daemon.pid; cat ${Core}/Data.json 2>/dev/null; echo '#PID'; cat ${Core}/Daemon.pid 2>/dev/null; true`, true, 5000);
     } catch (Err) { Log('Monitor', `read | ${Err || 'failed'}`); }
     LastSampleAt = performance.now();
     const Split = Raw.lastIndexOf('#PID');
@@ -2140,7 +2140,11 @@ function SetupEventListeners() {
     });
 
     document.addEventListener('visibilitychange', () => {
-        if (document.hidden) { StopLiveTicker(); FlushLog(); }
+        if (document.hidden) {
+            StopLiveTicker();
+            FlushLog();
+            exec(`touch ${Core}/.UIHidden; true`, true).catch(() => { });
+        }
         else {
             StartLiveTicker();
             LiveTick();
