@@ -120,7 +120,7 @@ LogFilter() {
 
 ProbeWrite() { (: > "$1/.WriteProbe") 2> /dev/null && rm -f "$1/.WriteProbe"; }
 
-mkdir -p "$Core" 2> /dev/null
+[ -d "$Core" ] || mkdir -p "$Core" 2> /dev/null
 
 Data="$Core/Data.json"
 ProcessID="$Core/Daemon.pid"
@@ -129,13 +129,14 @@ Identity="$ModuleDirectory/module.prop"
 CoreWritable=1
 
 ResolveTC() {
+    [ -n "$TC" ] && return 0
     local T
     TC=$(command -v tc)
     for T in /sbin/tc /product/bin/tc /system_ext/bin/tc /system/bin/tc /system/xbin/tc /odm/bin/tc /vendor/bin/tc; do
         [ -x "$T" ] && "$T" -V > /dev/null 2>&1 && TC="$T" && break
     done
+    [ -n "$TC" ]
 }
-ResolveTC
 
 Write() {
     [ "$CoreWritable" -eq 0 ] && return 1
@@ -196,15 +197,15 @@ SaveTweak() {
     Write "$Tweaks" "$Content"
 }
 
-ReadLogLevel() {
-    LogLevel=$(ReadTweak LogLevel)
-    case "$LogLevel" in Off | Info | Debug) ;; *) LogLevel=Error ;; esac
-}
-
-ReadLogBuffer() {
-    local V
-    V=$(ReadTweak LogBuffer)
-    case "$V" in 2k | 8k | 32k | 128k | 512k) LogBuffer=$V ;; *) LogBuffer=32k ;; esac
+ReadLogConfig() {
+    local Out Size
+    Out=$(awk -F'"' '
+        { for (I = 2; I <= NF; I += 4) if ($I == "LogLevel" || $I == "LogBuffer") Value[$I] = $(I + 2) }
+        END { printf "%s|%s", Value["LogLevel"], Value["LogBuffer"] }
+    ' "$Tweaks" 2> /dev/null)
+    case "${Out%|*}" in Off | Info | Debug) LogLevel=${Out%|*} ;; esac
+    Size=${Out#*|}
+    case "$Size" in 2k | 8k | 32k | 128k | 512k) LogBuffer=$Size ;; esac
     case "$LogBuffer" in
         2k) LogBufferBytes=2048 ;;
         8k) LogBufferBytes=8192 ;;
@@ -214,14 +215,21 @@ ReadLogBuffer() {
     esac
 }
 
-ReadLogLevel
-ReadLogBuffer
-[ -f "$LogPath" ] && LogBytes=$(wc -c < "$LogPath" 2> /dev/null || echo 0)
+ReadLogConfig
+[ -s "$LogPath" ] && LogBytes=$(wc -c < "$LogPath" 2> /dev/null || echo 0)
 
 TxQueueLen() {
     local L=""
     [ -n "$1" ] && read -r L 2> /dev/null < "/sys/class/net/$1/tx_queue_len"
     printf '%s\n' "$L"
+}
+
+ValidBudget() {
+    case "$1" in
+        '' | *[!0-9+]* | +* | *+ | *+*+*) return 1 ;;
+        *+*) ;;
+        *) return 1 ;;
+    esac
 }
 
 QDISCSpec() {
@@ -359,6 +367,7 @@ ApplyLeaf() {
 
 ApplyQDISC() {
     local Key="$1" Target="${2:-all}" Spec D Seen=0 Changed=0
+    ResolveTC
     QDISCSpec "$Key" > /dev/null || {
         Log ApplyFail "QDISC : $Key is not a supported value"
         return 1
@@ -384,6 +393,7 @@ ApplyQDISC() {
 
 ListQDISC() {
     local D Found=0
+    ResolveTC
     for D in $(Interfaces); do
         Found=1
         (
@@ -407,7 +417,7 @@ ListQDISC() {
 }
 
 ProbeQDISC() {
-    command -v "$TC" > /dev/null 2>&1 || return 1
+    ResolveTC || return 1
     local Key Accepted="" Rejected=""
     for Key in pfifo_fast fq_codel cake fq sfq codel pie fq_pie hhf sfb; do
         if "$TC" qdisc replace dev lo root $Key 2> /dev/null; then
@@ -512,13 +522,10 @@ RunTweak() {
             fi
             ;;
         "NetDev Budget + Budget Usecs:"*)
-            case "$2" in
-                "300+2000" | "600+4000" | "1200+8000") ;;
-                *)
-                    Log ApplyFail "$1 : $2 | unsupported value"
-                    return 1
-                    ;;
-            esac
+            ValidBudget "$2" || {
+                Log ApplyFail "$1 : $2 | unsupported value"
+                return 1
+            }
             Out=$(sysctl -w net.core.netdev_budget="${2%%+*}" net.core.netdev_budget_usecs="${2#*+}" 2>&1)
             Status=$?
             if [ "$Status" -ne 0 ]; then
@@ -821,76 +828,7 @@ DataWrite() {
     Write "$Data" "$(printf '{%s,%s}\n' "$DataHead" "$Metrics")"
 }
 
-LastLatency="x" LastJitter="x" LastLoss="x" LastMonitorWrite=0 FailCount=0 LossBits=""
-MonitorWindow=20
 MonitorLatency="—" MonitorJitter="—" MonitorLoss=0 MonitorTimestamp=0
-
-Monitor() {
-    local Timestamp="$1" Output Latency Jitter Loss Host RawOutput="" LastError=""
-
-    for Host in 1.1.1.1; do
-        Output=$(ping -c 1 -W 1 "$Host" 2>&1)
-        case "$Output" in
-            *"time="*)
-                RawOutput="$RawOutput$Output"$'\n'
-                LossBits="${LossBits}1"
-                ;;
-            *)
-                LastError="$Output"
-                LossBits="${LossBits}0"
-                ;;
-        esac
-    done
-
-    [ "${#LossBits}" -le "$MonitorWindow" ] || LossBits=$(printf '%s' "$LossBits" | tail -c "$MonitorWindow")
-    Loss=0
-    [ -z "$LossBits" ] || Loss=$(printf '%s' "$LossBits" | awk '{ n = length($0); z = gsub(/0/, ""); printf "%d", n ? z * 100 / n : 0 }')
-
-    if [ -n "$RawOutput" ]; then
-        set -- $(printf '%s\n' "$RawOutput" | awk -F'time=' '
-            NF > 1 { gsub(/[^0-9.].*$/, "", $2); t[++n] = $2 }
-            END {
-                if (n >= 1) {
-                    s = 0; for (i = 1; i <= n; i++) s += t[i]
-                    lat = int(s / n)
-                    j = 0
-                    for (i = 2; i <= n; i++) { d = t[i] - t[i-1]; if (d < 0) d = -d; j += d }
-                    div = (n > 1) ? (n - 1) : 1
-                    print lat, int(j / div)
-                }
-            }
-        ')
-        Latency="$1" Jitter="$2"
-
-        if [ -n "$Latency" ]; then
-            FailCount=0
-            if [ "$Latency" != "$LastLatency" ] || [ "$Jitter" != "$LastJitter" ] || [ "$Loss" != "$LastLoss" ] || [ $((Timestamp - LastMonitorWrite)) -ge 20 ]; then
-                LastLatency="$Latency" LastJitter="$Jitter" LastLoss="$Loss" LastMonitorWrite="$Timestamp"
-                MonitorLatency="$Latency" MonitorJitter="$Jitter" MonitorLoss="$Loss" MonitorTimestamp="$Timestamp"
-                DataWrite
-                Log Monitor "latency $Latency ms, jitter $Jitter ms, loss $Loss%" Debug
-            fi
-            return
-        fi
-    fi
-
-    FailCount=$((FailCount + 1))
-    if [ "$FailCount" -ge 3 ] && { [ "$LastLatency" != "—" ] || [ $((Timestamp - LastMonitorWrite)) -ge 20 ]; }; then
-        LastLatency="—" LastJitter="—" LastLoss="$Loss" LastMonitorWrite="$Timestamp"
-        MonitorLatency="—" MonitorJitter="—" MonitorLoss="$Loss" MonitorTimestamp="$Timestamp"
-        DataWrite
-        Log MonitorFail "${LastError:-no output from ping}"
-    fi
-}
-
-WebUIActive() {
-    [ -e "$Core/.UIHidden" ] && return 1
-    [ -f "$ProcessID" ] || return 1
-    local MTime
-    MTime=$(date -r "$ProcessID" +%s 2> /dev/null)
-    [ -n "$MTime" ] || return 1
-    [ $(($1 - MTime)) -le 20 ]
-}
 
 case "${1:-}" in
     log_level)
@@ -1044,13 +982,10 @@ case "${1:-}" in
                 exit
                 ;;
             "NetDev Budget + Budget Usecs")
-                case "$VALUE" in
-                    "300+2000" | "600+4000" | "1200+8000") ;;
-                    *)
-                        printf 'FAIL:unsupported value\n'
-                        exit
-                        ;;
-                esac
+                ValidBudget "$VALUE" || {
+                    printf 'FAIL:unsupported value\n'
+                    exit
+                }
                 SaveTweak "Pref:$ID" "$VALUE" || {
                     printf 'FAIL:save\n'
                     exit
