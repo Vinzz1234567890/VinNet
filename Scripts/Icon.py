@@ -32,5 +32,5 @@ ImageDraw.Draw(mask).ellipse(
 mask = mask.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
 
 icon.putalpha(ImageChops.multiply(icon.getchannel("A"), mask))
-icon.save(output, "WEBP", quality=92, method=6)
+icon.save(output, "WEBP", quality=92, method=4)
 print(f"Built {output}")
