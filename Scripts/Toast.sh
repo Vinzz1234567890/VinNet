@@ -8,6 +8,12 @@ AJ="${ANDROID_JAR:-$SDK/platforms/android-37.2/android.jar}"
 KS="${KEYSTORE:-${USERPROFILE:-$HOME}/.android/debug.keystore}"
 OUT="$ROOT/Build/Toast"
 APK="$ROOT/Module/Toast/VinNetToast.apk"
+if [ -n "$JAVA_HOME" ]; then
+    java_home=$JAVA_HOME
+    command -v cygpath > /dev/null 2>&1 && java_home=$(cygpath -u "$JAVA_HOME")
+    [ -x "$java_home/bin/javac" ] && PATH="$java_home/bin:$PATH"
+fi
+
 VERSION=$(sed -n 's/^version=//p' "$ROOT/Module/module.prop")
 VERSION_CODE=$(sed -n 's/^versionCode=//p' "$ROOT/Module/module.prop")
 
@@ -24,16 +30,24 @@ VERSION_CODE=$(sed -n 's/^versionCode=//p' "$ROOT/Module/module.prop")
     echo "! Missing $AJ"
     exit 1
 }
+if ! command -v javac > /dev/null 2>&1; then
+    for d in "/c/Program Files/Eclipse Adoptium"/jdk-*/bin; do
+        if [ -x "$d/javac" ]; then
+            PATH="$d:$PATH"
+            break
+        fi
+    done
+fi
+command -v javac > /dev/null 2>&1 || {
+    echo "! javac not found. Install a JDK or set JAVA_HOME."
+    exit 1
+}
 [ -f "$KS" ] || {
     echo "! Missing debug keystore $KS"
     exit 1
 }
 
-out_clean=$OUT
-if command -v cygpath > /dev/null 2>&1; then
-    out_clean=$(cygpath -w "$OUT")
-fi
-python -c 'import shutil, sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$out_clean"
+rm -rf "$OUT"
 mkdir -p "$OUT/Classes" "$OUT/Dex" "$OUT/Assets" "$OUT/Res/drawable" "$ROOT/Build" "$(dirname "$APK")"
 cp "$ROOT/Module/webroot/Assets/VinNetBanner1.webp" "$OUT/Assets/Banner.webp"
 python "$ROOT/Scripts/Icon.py" "$ROOT/Module/webroot/Assets/VinNetBanner1.webp" "$OUT/Res/drawable/Icon.webp"
@@ -50,13 +64,13 @@ python "$ROOT/Scripts/Icon.py" "$ROOT/Module/webroot/Assets/VinNetBanner1.webp" 
     --version-code "$VERSION_CODE" \
     --version-name "$VERSION"
 
-javac -source 8 -target 8 -bootclasspath "$AJ" -d "$OUT/Classes" \
-    $(find "$ROOT/Toast" -maxdepth 1 -name '*.java')
+javac -Xlint:-options -source 8 -target 8 -bootclasspath "$AJ" -d "$OUT/Classes" \
+    $(find "$ROOT/Toast/Source" -name '*.java')
 
 find "$OUT/Classes" -mindepth 2 -name '*.class' -exec mv {} "$OUT/Classes/" \;
 find "$OUT/Classes" -mindepth 1 -depth -type d -empty -delete
 
-"$BT/d8.bat" --min-api 26 --lib "$AJ" --output "$OUT/Dex" \
+"$BT/d8.bat" --lib "$AJ" --output "$OUT/Dex" \
     $(find "$OUT/Classes" -maxdepth 1 -name '*.class')
 
 python - "$OUT/Base.apk" "$OUT/Dex/classes.dex" "$OUT/Unsigned.apk" << 'PY'
@@ -73,7 +87,7 @@ PY
 
 "$BT/zipalign.exe" -f 4 "$OUT/Unsigned.apk" "$OUT/Aligned.apk"
 
-"$BT/apksigner.bat" sign \
+java -Xmx1024M -Xss1m --enable-native-access=ALL-UNNAMED -jar "$BT/lib/apksigner.jar" sign \
     --ks "$KS" \
     --ks-pass pass:android \
     --key-pass pass:android \
@@ -81,9 +95,5 @@ PY
     --out "$APK" \
     "$OUT/Aligned.apk"
 
-idsig=$APK.idsig
-if command -v cygpath > /dev/null 2>&1; then
-    idsig=$(cygpath -w "$idsig")
-fi
-python -c 'import os, sys; p = sys.argv[1]; os.path.exists(p) and os.remove(p)' "$idsig"
+rm -f "$APK.idsig"
 echo "Built Module/Toast/VinNetToast.apk"
