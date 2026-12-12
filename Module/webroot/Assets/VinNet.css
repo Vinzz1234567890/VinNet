@@ -944,7 +944,8 @@ textarea {
 }
 
 .AppSearch::placeholder {
-    color: var(--line);
+    color: var(--on-surf-var);
+    opacity: 0.85;
 }
 
 .AppSearch:focus-visible {
@@ -1288,7 +1289,6 @@ textarea {
 
 [data-theme="MiuiX"] .Page {
     padding: calc(var(--topbar-h) + 12px) 16px calc(var(--botnav-h) + 18px);
-    gap: 12px;
 }
 
 [data-theme="MiuiX"] .Header {
@@ -1299,16 +1299,13 @@ textarea {
 }
 
 [data-theme="MiuiX"] .HeaderTitle {
-    font-size: var(--fs-display);
     font-weight: 700;
     letter-spacing: -0.7px;
     line-height: 1.12;
 }
 
 [data-theme="MiuiX"] .HeaderDescription {
-    font-size: var(--fs-body);
     line-height: 1.4;
-    color: var(--on-surf-var);
     margin-top: 3px;
     letter-spacing: 0.1px;
 }
@@ -1333,46 +1330,35 @@ textarea {
     bottom: 12px;
     left: 12px;
     padding: 5px 10px;
-    gap: 6px;
     border: 0;
     border-radius: 10px;
-    background: rgb(0 0 0 / 0.34);
+    background: rgb(0 0 0 / 0.45);
     box-shadow: none;
-    backdrop-filter: blur(14px) saturate(140%);
-    -webkit-backdrop-filter: blur(14px) saturate(140%);
 }
 
 [data-theme="MiuiX"] .ProcessLabel {
-    font-size: var(--fs-caption);
     letter-spacing: 0.9px;
     color: rgb(255 255 255 / 0.60);
 }
 
 [data-theme="MiuiX"] .ProcessValue {
-    font-size: var(--fs-caption);
     color: #FFFFFF;
-    font-variant-numeric: tabular-nums;
 }
 
 [data-theme="MiuiX"] .Card {
     padding: 16px;
     border: 0;
     border-radius: var(--mx-card);
-    background: var(--surf-c);
     box-shadow: var(--mx-shadow);
 }
 
 [data-theme="MiuiX"] .CardLabel {
     gap: 7px;
     margin-bottom: 10px;
-    font-size: var(--fs-title);
     font-weight: 600;
-    letter-spacing: -0.1px;
 }
 
 [data-theme="MiuiX"] .CardLabel svg {
-    width: 17px;
-    height: 17px;
     fill: var(--pri-ink);
 }
 
@@ -1382,14 +1368,7 @@ textarea {
     border-bottom-color: var(--divider);
 }
 
-[data-theme="MiuiX"] .IndexRowlabel {
-    font-size: var(--fs-body);
-    color: var(--on-surf-var);
-}
-
 [data-theme="MiuiX"] .IndexRowValue {
-    font-size: var(--fs-body);
-    font-weight: 600;
     letter-spacing: -0.1px;
     font-variant-numeric: tabular-nums;
 }
@@ -1404,10 +1383,7 @@ textarea {
 
 [data-theme="MiuiX"] .TweakCategory {
     padding: 20px 4px 6px;
-    font-size: var(--fs-category);
     font-weight: 700;
-    line-height: 1.25;
-    letter-spacing: -0.2px;
     text-transform: none;
     color: var(--on-surf);
 }
@@ -1463,7 +1439,6 @@ textarea {
 [data-theme="MiuiX"] .Tweak {
     position: relative;
     padding: 15px 0;
-    gap: 14px;
     border-bottom: 0;
     align-items: center;
 }
@@ -1495,22 +1470,16 @@ textarea {
 }
 
 [data-theme="MiuiX"] .TweakName {
-    font-size: var(--fs-title);
     font-weight: 600;
-    letter-spacing: -0.1px;
-    line-height: 1.3;
 }
 
 [data-theme="MiuiX"] .TweakDescription {
     margin-top: 3px;
-    font-size: var(--fs-body);
     line-height: 1.4;
-    color: var(--on-surf-var);
 }
 
 [data-theme="MiuiX"] .TweakWarn {
     margin-top: 5px;
-    font-size: var(--fs-caption);
 }
 
 [data-theme="MiuiX"] .SwitchTrack {
@@ -1527,21 +1496,12 @@ textarea {
     box-shadow: 0 2px 5px rgb(16 24 40 / 0.18), 0 1px 1px rgb(16 24 40 / 0.10);
 }
 
-[data-theme="MiuiX"] .Switch input:checked~.SwitchTrack {
-    background-color: var(--pri);
-}
-
 [data-theme="MiuiX"] .Switch input:checked~.SwitchTrack .SwitchThumb {
     transform: translateY(-50%) translateX(20px);
     background-color: #FFFFFF;
 }
 
 [data-theme="MiuiX"] .Switch input:indeterminate~.SwitchTrack .SwitchThumb {
-    left: 50%;
-    width: 12px;
-    height: 2px;
-    border-radius: 1px;
-    transform: translate(-50%, -50%);
     background-color: var(--on-surf-var);
     box-shadow: none;
 }
@@ -1560,14 +1520,9 @@ textarea {
 }
 
 [data-theme="MiuiX"] .TweakSelectField {
-    width: 100%;
     padding: 11px 12px;
     border: 0;
     border-radius: var(--mx-ctl);
-    background: var(--surf-hi);
-    color: var(--on-surf);
-    font-size: var(--fs-body);
-    font-weight: 600;
 }
 
 [data-theme="MiuiX"] .TweakSelectField:active,
@@ -1580,29 +1535,17 @@ textarea {
     background: var(--surf-hi);
 }
 
-[data-theme="MiuiX"] .TweakSelectChevron {
-    width: 18px;
-    height: 18px;
-    fill: var(--on-surf-var);
-}
-
 [data-theme="MiuiX"] .TweakSelectMenu {
-    padding: 6px;
     border: 0;
-    border-radius: 16px;
     background: var(--surf-c);
     box-shadow: var(--mx-shadow-pop);
 }
 
 [data-theme="MiuiX"] .TweakSelectItem {
     padding: 11px 12px;
-    border-radius: 10px;
-    font-size: var(--fs-body);
-    font-weight: 500;
 }
 
 [data-theme="MiuiX"] .TweakSelectItem.TweakSelectCurrent {
-    background: var(--pri-mix-14);
     color: var(--pri-ink);
     font-weight: 600;
 }
@@ -1612,18 +1555,13 @@ textarea {
 }
 
 [data-theme="MiuiX"] .TweakChip {
-    padding: 6px 12px;
     border: 0;
     border-radius: 999px;
-    background: var(--surf-hi);
     color: var(--on-surf);
-    font-size: var(--fs-body);
     font-weight: 500;
 }
 
 [data-theme="MiuiX"] .TweakChip.TweakChipActive {
-    background: var(--pri);
-    color: var(--on-pri);
     font-weight: 600;
     box-shadow: 0 6px 14px -8px var(--pri-mix-40);
 }
@@ -1632,9 +1570,6 @@ textarea {
     padding: 5px 12px 5px 8px;
     border: 0;
     border-radius: 999px;
-    background: var(--surf-hi);
-    color: var(--on-surf);
-    font-size: var(--fs-body);
     font-weight: 500;
 }
 
@@ -1644,11 +1579,8 @@ textarea {
     border-radius: 15px;
     background: color-mix(in srgb, #1C1C1E 92%, transparent);
     color: #FFFFFF;
-    font-size: var(--fs-body);
     font-weight: 500;
     box-shadow: 0 18px 44px -20px rgb(0 0 0 / 0.55);
-    backdrop-filter: blur(16px) saturate(160%);
-    -webkit-backdrop-filter: blur(16px) saturate(160%);
 }
 
 [data-theme="MiuiX"] .Navigation {
@@ -1680,10 +1612,8 @@ textarea {
 }
 
 [data-theme="MiuiX"] .NavigationBarLabel {
-    font-size: var(--fs-nav);
     font-weight: 500;
     letter-spacing: 0.1px;
-    color: var(--on-surf-var);
     opacity: 1;
 }
 
@@ -1722,7 +1652,6 @@ textarea {
 [data-theme="MiuiX"] .AppProfileGroup {
     border: 0;
     border-radius: var(--mx-ctl);
-    background: var(--surf-c);
 }
 
 [data-theme="MiuiX"] .AppProfileOption {
