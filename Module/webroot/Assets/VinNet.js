@@ -1084,34 +1084,6 @@ function RenderTweakCards(State) {
     }
 }
 
-function RenderTweaksDebug() {
-    if (LogLevel !== 'Debug') return;
-    const Page = document.getElementById('PageTweaks');
-    if (!Page || Page.querySelector('.TweakDebug')) return;
-    const Card = document.createElement('div');
-    Card.className = 'Card TweakDebug';
-    const Head = document.createElement('div');
-    Head.className = 'TweakDescription';
-    Head.style.fontFamily = 'ui-monospace, monospace';
-    Head.textContent = `debug | profile ${RuntimeState.profile || '—'} | ${RuntimeState.package || '—'} | applied ${RuntimeState.applied || '0'}`;
-    Card.appendChild(Head);
-    for (const [ID, Tweak] of Object.entries(Tweaks)) {
-        if (!Tweak.CheckCommand) continue;
-        const Row = document.createElement('div');
-        Row.style.cssText = 'display:flex;justify-content:space-between;gap:8px;padding:4px 0;font:11px/1.5 ui-monospace,monospace';
-        const Name = document.createElement('span');
-        Name.textContent = ID;
-        const Value = document.createElement('span');
-        Value.style.textAlign = 'right';
-        const Pref = [...Preferences].filter(([Key]) => Key === ID || Key.startsWith(ID + ':')).map(([Key, Item]) => Key === ID ? Item : `${Key.slice(ID.length + 1)}=${Item}`).join(' ') || '—';
-        const Live = String(BootLiveState.get(ID) ?? '—').replace(/\n/g, ', ');
-        Value.textContent = `pref ${Pref} | live ${Live}`;
-        Row.append(Name, Value);
-        Card.appendChild(Row);
-    }
-    Page.prepend(Card);
-}
-
 let TweaksRendered = false;
 let TweaksLoading = null;
 function RenderTweaks() {
@@ -2201,7 +2173,6 @@ async function Load() {
         }
     }
     Log('Load', `ready in ${Math.round(performance.now() - Start)} ms`, 'Debug');
-    RenderTweaksDebug();
     Reveal();
 }
 
