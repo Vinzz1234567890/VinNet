@@ -53,7 +53,6 @@ LinkVendor() {
 
 InstallToast() {
     Temporary=/data/local/tmp/VinNetToast.apk
-    rm -f "$Temporary"
     cp -f "$APK" "$Temporary" || Abort "Unable to inflating $Toast"
     chmod 0644 "$Temporary" || {
         rm -f "$Temporary"
