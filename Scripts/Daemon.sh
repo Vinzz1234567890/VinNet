@@ -18,20 +18,24 @@ command -v cargo > /dev/null 2>&1 || {
     echo "! cargo not found; install rustup first"
     exit 1
 }
-cargo ndk --version > /dev/null 2>&1 || {
+command -v cargo-ndk > /dev/null 2>&1 || {
     echo "! cargo-ndk not found; run: cargo binstall cargo-ndk"
     exit 1
 }
 
 cd "$ROOT"
 stamp="Target/.platform-$ABI"
-mkdir -p Target
-if [ "$(cat "$stamp" 2> /dev/null)" != "$PLATFORM" ]; then
+[ -d Target ] || mkdir -p Target
+stamp_value=
+if [ -f "$stamp" ]; then
+    read -r stamp_value < "$stamp"
+fi
+if [ "$stamp_value" != "$PLATFORM" ]; then
     rm -rf "Target/$TRIPLE"
     printf '%s\n' "$PLATFORM" > "$stamp"
 fi
 
 cargo ndk -t "$ABI" --platform "$PLATFORM" build --release
-mkdir -p "Module/Binaries/$ABI"
+[ -d "Module/Binaries/$ABI" ] || mkdir -p "Module/Binaries/$ABI"
 cp "Target/$TRIPLE/release/VinNet" "Module/Binaries/$ABI/VinNet"
 echo "Built Module/Binaries/$ABI/VinNet"
