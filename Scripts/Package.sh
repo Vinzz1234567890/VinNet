@@ -3,7 +3,6 @@ set -e
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 MODULE="$ROOT/Module"
-STAGE="$ROOT/Build/.Stage"
 VERSION=$(sed -n 's/^version=//p' "$MODULE/module.prop")
 ZIP=${1:-"$ROOT/Build/VinNet-$VERSION.zip"}
 
@@ -24,19 +23,14 @@ done
     exit 1
 }
 
-rm -rf "$STAGE"
-mkdir -p "$STAGE"
-cp -R "$MODULE/." "$STAGE/"
-chmod 0755 "$STAGE/service.sh" "$STAGE"/Binaries/*/VinNet
-
-stage_win=$STAGE
+source_win=$MODULE
 zip_win=$ZIP
 if command -v cygpath > /dev/null 2>&1; then
-    stage_win=$(cygpath -w "$STAGE")
+    source_win=$(cygpath -w "$MODULE")
     zip_win=$(cygpath -w "$ZIP")
 fi
 
-python - "$stage_win" "$zip_win" <<'PY'
+python - "$source_win" "$zip_win" <<'PY'
 import os
 import sys
 import zipfile
@@ -59,16 +53,15 @@ if _zopfli:
             return b""
 
         def flush(self):
-            # zopfli returns a zlib stream; strip its 2-byte header and adler32.
-            return _zopfli.compress(bytes(self.data))[2:-4]
+            return _zopfli.compress(bytes(self.data), numiterations=5)[2:-4]
 
     zipfile._get_compressor = lambda *args: _Zopfli()
 
-stage, output = sys.argv[1], sys.argv[2]
+source, output = sys.argv[1], sys.argv[2]
 with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-    for base, _, files in os.walk(stage):
+    for base, _, files in os.walk(source):
         for name in files:
             path = os.path.join(base, name)
-            archive.write(path, os.path.relpath(path, stage))
+            archive.write(path, os.path.relpath(path, source))
 print("Packed " + output)
 PY
