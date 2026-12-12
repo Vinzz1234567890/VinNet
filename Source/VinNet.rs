@@ -1,9 +1,12 @@
-use std::collections::HashMap;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::OnceLock;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -381,7 +384,7 @@ impl Store {
         if level_rank(level) > threshold {
             return;
         }
-        let stamp = epoch();
+        let stamp = stamp_text();
         let lock_path = self.path(&format!("{}.lock", LOG_FILE));
         let mut guard = None;
         for attempt in 0..100 {
@@ -404,8 +407,37 @@ impl Store {
             .append(true)
             .open(self.path(LOG_FILE))
         {
-            let _ = writeln!(file, "{} {} {}", stamp, level, message);
+            let letter = level.chars().next().unwrap_or('I');
+            let _ = writeln!(file, "[{}] {} {}", stamp, letter, message);
         }
+        self.trim_log(&map);
+    }
+
+    fn trim_log(&self, map: &HashMap<String, String>) {
+        let cap = match map.get("LogBuffer").map(String::as_str) {
+            Some("2k") => 2048,
+            Some("8k") => 8192,
+            Some("128k") => 131072,
+            Some("512k") => 524288,
+            _ => 32768,
+        };
+        let path = self.path(LOG_FILE);
+        let Ok(meta) = fs::metadata(&path) else {
+            return;
+        };
+        if meta.len() <= cap as u64 {
+            return;
+        }
+        let Ok(bytes) = fs::read(&path) else {
+            return;
+        };
+        let cut = bytes.len().saturating_sub(cap);
+        let begin = bytes[cut..]
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map(|at| cut + at + 1)
+            .unwrap_or(bytes.len());
+        let _ = atomic_write(&path, &bytes[begin..]);
     }
 }
 
@@ -576,6 +608,139 @@ fn save_runtime(store: &Store, runtime: &Runtime) {
         ));
     }
     let _ = atomic_write(&store.path("Runtime.state"), text.as_bytes());
+}
+
+const SAMPLE_INTERVAL: Duration = Duration::from_secs(5);
+const UI_WINDOW: Duration = Duration::from_secs(20);
+const LOSS_WINDOW: usize = 20;
+
+struct Monitor {
+    last: Option<Instant>,
+    loss: VecDeque<bool>,
+    last_values: Option<(i64, i64, usize)>,
+    last_write: Option<Instant>,
+}
+
+impl Monitor {
+    fn new() -> Self {
+        Self {
+            last: None,
+            loss: VecDeque::with_capacity(LOSS_WINDOW),
+            last_values: None,
+            last_write: None,
+        }
+    }
+
+    fn heartbeat(&self, store: &Store) -> bool {
+        if store.path(".UIHidden").exists() {
+            return false;
+        }
+        fs::metadata(pid_path(store))
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|time| time.elapsed().ok())
+            .map(|age| age <= UI_WINDOW)
+            .unwrap_or(false)
+    }
+
+    fn tick(&mut self, store: &Store) {
+        if let Some(last) = self.last {
+            if last.elapsed() < SAMPLE_INTERVAL {
+                return;
+            }
+        }
+        self.last = Some(Instant::now());
+        if !self.heartbeat(store) {
+            return;
+        }
+
+        let mut rtts: Vec<f64> = Vec::new();
+        for host in ["1.1.1.1", "1.0.0.1"] {
+            let rtt = ping_once(host);
+            self.loss.push_back(rtt.is_some());
+            if self.loss.len() > LOSS_WINDOW {
+                self.loss.pop_front();
+            }
+            if let Some(value) = rtt {
+                rtts.push(value);
+            }
+        }
+
+        let failures = self.loss.iter().filter(|ok| !**ok).count();
+        let loss = if self.loss.is_empty() {
+            0
+        } else {
+            failures * 100 / self.loss.len()
+        };
+        if rtts.is_empty() {
+            store.log("Debug", "monitor | no reply");
+            return;
+        }
+        let latency = (rtts.iter().sum::<f64>() / rtts.len() as f64).round() as i64;
+        let jitter = if rtts.len() > 1 {
+            (rtts[1] - rtts[0]).abs().round() as i64
+        } else {
+            0
+        };
+
+        let values = (latency, jitter, loss);
+        let due = self
+            .last_write
+            .map(|at| at.elapsed() >= Duration::from_secs(20))
+            .unwrap_or(true);
+        if due || self.last_values != Some(values) {
+            write_metrics(store, latency, jitter, loss);
+            self.last_values = Some(values);
+            self.last_write = Some(Instant::now());
+        }
+        store.log(
+            "Debug",
+            &format!(
+                "monitor | latency {} ms, jitter {} ms, loss {}%",
+                latency, jitter, loss
+            ),
+        );
+    }
+}
+
+fn write_metrics(store: &Store, latency: i64, jitter: i64, loss: usize) {
+    let text = fs::read_to_string(store.path("Data.json")).unwrap_or_default();
+    let inner = text
+        .find(",\"Latency\"")
+        .map(|idx| text[..idx].trim_start_matches('{').to_string())
+        .unwrap_or_default();
+    let body = if inner.is_empty() {
+        String::new()
+    } else {
+        format!("{},", inner)
+    };
+    let json = format!(
+        "{{{}\"Latency\":{},\"Jitter\":{},\"Loss\":{},\"Timestamp\":{}}}\n",
+        body,
+        latency,
+        jitter,
+        loss,
+        epoch()
+    );
+    let _ = atomic_write(&store.path("Data.json"), json.as_bytes());
+}
+
+fn ping_once(host: &str) -> Option<f64> {
+    let output = Command::new("/system/bin/ping")
+        .args(["-c", "1", "-W", "1", host])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let start = text.find("time=")? + 5;
+    let rest = &text[start..];
+    let end = rest
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(rest.len());
+    rest[..end].parse().ok()
 }
 
 fn stdout_trim(output: &Output) -> String {
@@ -1202,9 +1367,11 @@ impl Engine {
             .and_then(|meta| meta.modified())
             .ok();
         let mut map_checked = Instant::now();
+        let mut monitor = Monitor::new();
 
         loop {
-            if map_checked.elapsed() >= Duration::from_secs(2) {
+            monitor.tick(&self.store);
+            if map_checked.elapsed() >= Duration::from_secs(5) {
                 map_checked = Instant::now();
                 let mtime = fs::metadata(self.store.path(PREF_FILE))
                     .and_then(|meta| meta.modified())
@@ -1266,9 +1433,9 @@ impl Engine {
 
             if let Some(incoming) = &receiver {
                 let wait = if self.pending.is_some() || self.resolve_due {
-                    Duration::from_millis(100)
+                    Duration::from_millis(200)
                 } else {
-                    Duration::from_millis(1000)
+                    Duration::from_millis(2000)
                 };
                 match incoming.recv_timeout(wait) {
                     Ok(line) => {
@@ -1587,6 +1754,57 @@ fn epoch() -> u64 {
         .unwrap_or(0)
 }
 
+static ZONE_OFFSET: OnceLock<i64> = OnceLock::new();
+
+fn zone_offset() -> i64 {
+    *ZONE_OFFSET.get_or_init(|| {
+        let text = Command::new("/system/bin/date")
+            .arg("+%z")
+            .stdin(Stdio::null())
+            .output()
+            .ok()
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+            .unwrap_or_default();
+        let bytes = text.as_bytes();
+        if bytes.len() != 5 {
+            return 0;
+        }
+        let sign = if bytes[0] == b'-' { -1 } else { 1 };
+        let hours: i64 = text[1..3].parse().unwrap_or(0);
+        let minutes: i64 = text[3..5].parse().unwrap_or(0);
+        sign * (hours * 3600 + minutes * 60)
+    })
+}
+
+fn stamp_text() -> String {
+    let now = epoch() as i64 + zone_offset();
+    let days = now.div_euclid(86400);
+    let secs = now.rem_euclid(86400);
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        year,
+        month,
+        day,
+        secs / 3600,
+        (secs % 3600) / 60,
+        secs % 60
+    )
+}
+
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if month <= 2 { year + 1 } else { year }, month, day)
+}
+
 fn pid_path(store: &Store) -> PathBuf {
     store.path(PID_FILE)
 }
@@ -1648,22 +1866,15 @@ fn start_daemon(store: &Store) -> bool {
         .open(&log_path)
         .ok();
     let stderr = file.as_ref().and_then(|handle| handle.try_clone().ok());
-    let mut command = Command::new("setsid");
+    let mut command = Command::new(&exe);
     command
-        .arg(&exe)
         .arg("run")
         .stdin(Stdio::null())
         .stdout(file.map(Stdio::from).unwrap_or_else(Stdio::null))
         .stderr(stderr.map(Stdio::from).unwrap_or_else(Stdio::null));
-    let spawned = command.spawn().is_ok() || {
-        Command::new(&exe)
-            .arg("run")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .is_ok()
-    };
+    #[cfg(unix)]
+    command.process_group(0);
+    let spawned = command.spawn().is_ok();
     if !spawned {
         println!("FAIL:spawn");
         return false;
@@ -1689,8 +1900,17 @@ fn run_daemon(store: Store) {
     };
     write_pid(&store);
     wait_boot();
-    let mut engine = Engine::new(store.clone());
-    engine.run();
+    loop {
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut engine = Engine::new(store.clone());
+            engine.run();
+        }));
+        if outcome.is_ok() {
+            return;
+        }
+        store.log("Error", "daemon restarted after a panic");
+        thread::sleep(Duration::from_secs(1));
+    }
 }
 
 fn cmd_status(store: &Store) {
