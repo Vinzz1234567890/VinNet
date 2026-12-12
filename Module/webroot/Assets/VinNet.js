@@ -1951,6 +1951,24 @@ async function DecodeImage(ImageElement) {
     }
 }
 
+function LoadBanners() {
+    const Pending = Array.from(document.querySelectorAll('.Banner[data-src]'));
+    const Put = (Banner) => {
+        if (!Banner || !Banner.dataset.src) return;
+        Banner.src = Banner.dataset.src;
+        delete Banner.dataset.src;
+        DecodeImage(Banner);
+    };
+    const Next = () => {
+        Put(Pending.shift());
+        if (Pending.length) setTimeout(Next, 5000);
+    };
+    if (Pending.length) setTimeout(Next, 4000);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) Pending.splice(0).forEach(Put);
+    });
+}
+
 function SetupEventListeners() {
     SetupGestureListeners();
 
@@ -2140,6 +2158,7 @@ function Reveal() {
     window.__VinNetReady = true;
     if (window.__VinNetBoot) clearTimeout(window.__VinNetBoot);
     document.getElementById('WebUI').classList.add('Ready');
+    LoadBanners();
     UpdateNavigationIcons();
     const LoadingScreen = document.getElementById('LoadingScreen');
     if (LoadingScreen) {
@@ -2164,7 +2183,7 @@ async function Load() {
         RenderLinks(),
         RenderTweaks(),
         LoadSettings(),
-        ...Array.from(document.querySelectorAll('.Banner'), DecodeImage),
+        DecodeImage(document.querySelector('#PageDashboard .Banner')),
         Sleep(300),
     ]);
     for (const Result of Results) {
