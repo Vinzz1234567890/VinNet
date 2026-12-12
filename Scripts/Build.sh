@@ -1,9 +1,19 @@
 #!/bin/sh
-set -e
+set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+ABIS=${ABIS:-"arm64-v8a armeabi-v7a"}
+start=$(date +%s)
 
-TARGET_ABI=arm64-v8a sh "$ROOT/Scripts/Daemon.sh"
-TARGET_ABI=armeabi-v7a sh "$ROOT/Scripts/Daemon.sh"
+for abi in $ABIS; do
+    echo ">> Daemon $abi"
+    TARGET_ABI=$abi sh "$ROOT/Scripts/Daemon.sh"
+done
+
+echo ">> Toast"
 sh "$ROOT/Scripts/Toast.sh"
+
+echo ">> Package"
 sh "$ROOT/Scripts/Package.sh" "$@"
+
+echo "Done in $(( $(date +%s) - start ))s"
