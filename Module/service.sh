@@ -767,7 +767,7 @@ RecordedPID() {
 
 Cleanup() {
     local T P
-    rm -f "$Core"/*.tmp.$$ "$Core/.Diagnose.tmp" "$LogPath".tmp.* 2> /dev/null
+    rm -f "$Core"/*.tmp.$$ "$Core/.Diagnose.tmp" "$Core/Shell.pid" "$LogPath".tmp.* 2> /dev/null
     for T in "$Core"/*.tmp.*; do
         [ -e "$T" ] || continue
         P=${T##*.tmp.}
@@ -828,7 +828,7 @@ MonitorLatency="—" MonitorJitter="—" MonitorLoss=0 MonitorTimestamp=0
 Monitor() {
     local Timestamp="$1" Output Latency Jitter Loss Host RawOutput="" LastError=""
 
-    for Host in 1.1.1.1 1.1.1.1; do
+    for Host in 1.1.1.1; do
         Output=$(ping -c 1 -W 1 "$Host" 2>&1)
         case "$Output" in
             *"time="*)
@@ -884,11 +884,12 @@ Monitor() {
 }
 
 WebUIActive() {
+    [ -e "$Core/.UIHidden" ] && return 1
     [ -f "$ProcessID" ] || return 1
     local MTime
     MTime=$(date -r "$ProcessID" +%s 2> /dev/null)
     [ -n "$MTime" ] || return 1
-    [ $(($1 - MTime)) -le 12 ]
+    [ $(($1 - MTime)) -le 20 ]
 }
 
 case "${1:-}" in
@@ -1200,20 +1201,4 @@ Metadata
 Environment
 DataWrite
 
-while true; do
-    Now=$(date +%s)
-    [ -d "$Core" ] || mkdir -p "$Core" 2> /dev/null
-    [ -f "$Core/.Diagnose.tmp" ] && LogWrite ""
-    [ -s "$ProcessID" ] || ProcessID
-    [ -f "$Data" ] || DataWrite
-    "$BIN" start > /dev/null 2>&1
-    if WebUIActive "$Now"; then
-        ReadLogLevel
-        ReadLogBuffer
-        Monitor "$Now"
-        if [ "$LogLevel" != Off ] && [ -f "$LogPath" ] && [ "$(wc -c 2> /dev/null < "$LogPath")" -gt "$LogBufferBytes" ]; then
-            LogTrim
-        fi
-    fi
-    sleep 5
-done
+exit 0
