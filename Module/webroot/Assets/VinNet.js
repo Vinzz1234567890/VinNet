@@ -296,7 +296,9 @@ function UpdateNavigationIcons() {
     }
     NavigationSVGS.forEach(SVG => {
         const Active = NavigationSVGButtonMap.get(SVG)?.classList.contains('NavigationBarActive');
-        SVG.querySelector('path')?.setAttribute('d', SVG.dataset[Active ? 'fill' : 'outline']);
+        const Path = SVG.querySelector('path');
+        const D = SVG.dataset[Active ? 'fill' : 'outline'];
+        if (Path && Path.getAttribute('d') !== D) Path.setAttribute('d', D);
     });
 }
 
@@ -555,7 +557,8 @@ function SetProcessPID(PID) {
     const Next = PID || '—';
     if (ProcessValue.textContent !== Next) ProcessValue.textContent = Next;
     const Overlay = ProcessValue.closest('.ProcessOverlay');
-    if (Overlay) Overlay.dataset.state = PID ? 'on' : 'off';
+    const State = PID ? 'on' : 'off';
+    if (Overlay && Overlay.dataset.state !== State) Overlay.dataset.state = State;
 }
 
 let LastMonitor = { Latency: null, Jitter: null, Loss: null };
@@ -565,10 +568,11 @@ let MonitorUnusable = false;
 function SetMonitorValue(ID, Value, Color, Unit = ' ms') {
     const Element = GetElement(ID);
     const Next = (Value == null || Value === '—') ? '—' : Value + Unit;
-    if (Element.textContent !== Next) Element.style.opacity = '0.3';
-    Element.textContent = Next;
     const NextColor = (Value == null || Value === '—') ? '' : Color(Value);
     if (Element.style.color !== NextColor) Element.style.color = NextColor;
+    if (Element.textContent === Next) return;
+    Element.style.opacity = '0.3';
+    Element.textContent = Next;
     requestAnimationFrame(() => { Element.style.opacity = '1'; });
 }
 
