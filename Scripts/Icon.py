@@ -5,7 +5,7 @@ from PIL import Image, ImageChops, ImageDraw
 if len(sys.argv) != 3:
     sys.exit("usage: Icon.py <source> <output>")
 
-FOCUS_X, FOCUS_Y = 0.70, 0.38
+FOCUS_X, FOCUS_Y = 0.45, 0.38
 SIZE = 192
 SUPERSAMPLE = 4
 
