@@ -1492,6 +1492,7 @@ fn quiet_overlay_notification() {
         return;
     };
     let child = match Command::new("/system/bin/app_process")
+        .arg("-XX:TieredStopAtLevel=1")
         .arg("/system/bin")
         .arg("org.VinNet.Toast.Quiet")
         .env("CLASSPATH", apk)
