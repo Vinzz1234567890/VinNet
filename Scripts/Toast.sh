@@ -48,7 +48,7 @@ command -v javac > /dev/null 2>&1 || {
 }
 
 rm -rf "$OUT"
-mkdir -p "$OUT/Classes" "$OUT/Dex" "$OUT/Assets" "$OUT/Res/drawable" "$ROOT/Build" "$(dirname "$APK")"
+mkdir -p "$OUT/Dex" "$OUT/Assets" "$OUT/Res/drawable" "$ROOT/Build" "$ROOT/Module/Toast"
 cp "$ROOT/Module/webroot/Assets/VinNetBanner1.webp" "$OUT/Assets/Banner.webp"
 python "$ROOT/Scripts/Icon.py" "$ROOT/Module/webroot/Assets/VinNetBanner1.webp" "$OUT/Res/drawable/Icon.webp"
 "$BT/aapt2.exe" compile --dir "$OUT/Res" -o "$OUT/Resources.zip"
@@ -64,14 +64,11 @@ python "$ROOT/Scripts/Icon.py" "$ROOT/Module/webroot/Assets/VinNetBanner1.webp" 
     --version-code "$VERSION_CODE" \
     --version-name "$VERSION"
 
-javac -Xlint:-options -source 8 -target 8 -bootclasspath "$AJ" -d "$OUT/Classes" \
-    $(find "$ROOT/Toast/Source" -name '*.java')
+javac -J-XX:TieredStopAtLevel=1 --release 11 -cp "$AJ" -Xlint:all \
+    -d "$OUT/Classes" $(find "$ROOT/Toast/Source" -name '*.java')
 
-find "$OUT/Classes" -mindepth 2 -name '*.class' -exec mv {} "$OUT/Classes/" \;
-find "$OUT/Classes" -mindepth 1 -depth -type d -empty -delete
-
-"$BT/d8.bat" --lib "$AJ" --output "$OUT/Dex" \
-    $(find "$OUT/Classes" -maxdepth 1 -name '*.class')
+java -Xmx1024M -Xss1m -XX:TieredStopAtLevel=1 -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 \
+    --lib "$AJ" --output "$OUT/Dex" $(find "$OUT/Classes" -name '*.class')
 
 python - "$OUT/Base.apk" "$OUT/Dex/classes.dex" "$OUT/Unsigned.apk" << 'PY'
 import sys
@@ -87,7 +84,8 @@ PY
 
 "$BT/zipalign.exe" -f 4 "$OUT/Unsigned.apk" "$OUT/Aligned.apk"
 
-java -Xmx1024M -Xss1m --enable-native-access=ALL-UNNAMED -jar "$BT/lib/apksigner.jar" sign \
+java -Xmx1024M -Xss1m -XX:TieredStopAtLevel=1 --enable-native-access=ALL-UNNAMED \
+    -jar "$BT/lib/apksigner.jar" sign \
     --ks "$KS" \
     --ks-pass pass:android \
     --key-pass pass:android \
