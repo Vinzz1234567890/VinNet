@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="webroot/Assets/VinNetBanner1.webp" alt="VinNet banner" width="100%" />
+<img src="webroot/Assets/VinNetBanner2.webp" alt="VinNet banner" width="100%" />
 
 <br />
 <br />
