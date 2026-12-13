@@ -55,6 +55,9 @@ public final class ToastReceiver extends BroadcastReceiver {
 
     private static Bitmap sBanner;
 
+    private static Bitmap sPortrait;
+    private static int sPortraitSize;
+
     @Override
     public void onReceive(Context context, Intent intent) {
         if (intent == null || !ACTION_SHOW.equals(intent.getAction())) {
@@ -213,7 +216,7 @@ public final class ToastReceiver extends BroadcastReceiver {
         Avatar(Context context, Bitmap source, int accent) {
             super(context);
             stroke = Math.max(2, dp(context, 2f));
-            portrait = source == null ? null : focusCrop(source, dp(context, AVATAR_DP) - stroke);
+            portrait = source == null ? null : portrait(source, dp(context, AVATAR_DP) - stroke);
             backdrop.setStyle(Paint.Style.FILL);
             backdrop.setColor(0xFF0B0D12);
             for (Paint paint : new Paint[] { track, arc }) {
@@ -271,6 +274,14 @@ public final class ToastReceiver extends BroadcastReceiver {
         protected void onDetachedFromWindow() {
             stop();
             super.onDetachedFromWindow();
+        }
+
+        private static Bitmap portrait(Bitmap source, int size) {
+            if (sPortrait == null || sPortraitSize != size) {
+                sPortrait = focusCrop(source, size);
+                sPortraitSize = size;
+            }
+            return sPortrait;
         }
 
         private static Bitmap focusCrop(Bitmap source, int size) {
