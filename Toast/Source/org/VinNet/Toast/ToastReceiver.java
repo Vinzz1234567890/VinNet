@@ -48,7 +48,7 @@ public final class ToastReceiver extends BroadcastReceiver {
     private static final int ACCENT_MULTITASKING = 0xFF4C9EFF;
     private static final int ACCENT_NONE = 0xFF8A93A6;
 
-    private static final float BANNER_FOCUS_X = 0.70f;
+    private static final float BANNER_FOCUS_X = 0.45f;
     private static final float BANNER_FOCUS_Y = 0.38f;
 
     private static Shown sShown;
