@@ -68,7 +68,7 @@ javac -J-XX:TieredStopAtLevel=1 --release 11 -cp "$AJ" -Xlint:all \
     -d "$OUT/Classes" $(find "$ROOT/Toast/Source" -name '*.java')
 
 java -Xmx1024M -Xss1m -XX:TieredStopAtLevel=1 -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 \
-    --lib "$AJ" --output "$OUT/Dex" $(find "$OUT/Classes" -name '*.class')
+    --release --lib "$AJ" --output "$OUT/Dex" $(find "$OUT/Classes" -name '*.class')
 
 python - "$OUT/Base.apk" "$OUT/Dex/classes.dex" "$OUT/Unsigned.apk" << 'PY'
 import sys
