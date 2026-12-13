@@ -49,8 +49,8 @@ command -v javac > /dev/null 2>&1 || {
 
 rm -rf "$OUT"
 mkdir -p "$OUT/Dex" "$OUT/Assets" "$OUT/Res/drawable" "$ROOT/Build" "$ROOT/Module/Toast"
-cp "$ROOT/Module/webroot/Assets/VinNetBanner1.webp" "$OUT/Assets/Banner.webp"
-python "$ROOT/Scripts/Icon.py" "$ROOT/Module/webroot/Assets/VinNetBanner1.webp" "$OUT/Res/drawable/Icon.webp"
+cp "$ROOT/Module/webroot/Assets/VinNetBanner2.webp" "$OUT/Assets/Banner.webp"
+python "$ROOT/Scripts/Icon.py" "$ROOT/Module/webroot/Assets/VinNetBanner2.webp" "$OUT/Res/drawable/Icon.webp"
 "$BT/aapt2.exe" compile --dir "$OUT/Res" -o "$OUT/Resources.zip"
 
 "$BT/aapt2.exe" link \
