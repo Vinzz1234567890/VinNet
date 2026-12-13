@@ -1506,7 +1506,7 @@ fn quiet_overlay_notification() {
             return;
         }
     };
-    wait_bounded(child, Duration::from_millis(1500));
+    wait_bounded(child, Duration::from_millis(2000));
 }
 
 fn warm_toast(store: &Store) {
