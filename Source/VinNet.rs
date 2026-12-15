@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -37,10 +37,18 @@ impl Class {
 }
 
 #[derive(Clone, Copy)]
+enum Backend {
+    Settings,
+    Sysctl,
+}
+
+#[derive(Clone, Copy)]
 enum Kind {
-    Legacy,
     Qdisc,
-    Global(&'static [(&'static str, &'static str, &'static str)]),
+    Switch(Backend, &'static [(&'static str, &'static str, &'static str)]),
+    SysctlValue(&'static [&'static str]),
+    IpReach,
+    LowLatency,
 }
 
 struct Tweak {
@@ -53,7 +61,7 @@ const TWEAKS: &[Tweak] = &[
     Tweak {
         id: "IP Reach Disconnect",
         class: Class::Gaming,
-        kind: Kind::Legacy,
+        kind: Kind::IpReach,
     },
     Tweak {
         id: "QDISC",
@@ -63,40 +71,49 @@ const TWEAKS: &[Tweak] = &[
     Tweak {
         id: "Wi-Fi Force Low Latency Mode",
         class: Class::Gaming,
-        kind: Kind::Legacy,
+        kind: Kind::LowLatency,
     },
     Tweak {
         id: "Network Avoid Bad Wi-Fi & Mobile Data Always ON",
         class: Class::Gaming,
-        kind: Kind::Global(&[
-            ("network_avoid_bad_wifi", "0", "1"),
-            ("mobile_data_always_on", "0", "1"),
-        ]),
+        kind: Kind::Switch(
+            Backend::Settings,
+            &[
+                ("network_avoid_bad_wifi", "0", "1"),
+                ("mobile_data_always_on", "0", "1"),
+            ],
+        ),
     },
     Tweak {
         id: "BLE Scan Always Enabled",
         class: Class::Gaming,
-        kind: Kind::Global(&[("ble_scan_always_enabled", "0", "1")]),
+        kind: Kind::Switch(Backend::Settings, &[("ble_scan_always_enabled", "0", "1")]),
     },
     Tweak {
         id: "Wi-Fi Scan Throttle",
         class: Class::Gaming,
-        kind: Kind::Global(&[("wifi_scan_throttle_enabled", "1", "0")]),
+        kind: Kind::Switch(
+            Backend::Settings,
+            &[("wifi_scan_throttle_enabled", "1", "0")],
+        ),
     },
     Tweak {
         id: "NetDev Max Backlog",
         class: Class::Multitasking,
-        kind: Kind::Legacy,
+        kind: Kind::SysctlValue(&["net.core.netdev_max_backlog"]),
     },
     Tweak {
         id: "NetDev Budget + Budget Usecs",
         class: Class::Multitasking,
-        kind: Kind::Legacy,
+        kind: Kind::SysctlValue(&["net.core.netdev_budget", "net.core.netdev_budget_usecs"]),
     },
     Tweak {
         id: "TCP Slow Start After Idle",
         class: Class::Multitasking,
-        kind: Kind::Legacy,
+        kind: Kind::Switch(
+            Backend::Sysctl,
+            &[("net.ipv4.tcp_slow_start_after_idle", "0", "1")],
+        ),
     },
 ];
 
@@ -328,6 +345,41 @@ impl Drop for LogLock {
     }
 }
 
+fn log_key(line: &str) -> &str {
+    line.find("] ")
+        .map(|at| &line[at + 2..])
+        .unwrap_or(line)
+}
+
+struct LogIndex {
+    len: u64,
+    lines: usize,
+    offsets: HashMap<String, u64>,
+}
+
+static LOG_INDEX: Mutex<Option<LogIndex>> = Mutex::new(None);
+
+fn build_log_index(path: &Path) -> LogIndex {
+    let mut offsets = HashMap::new();
+    let mut lines = 0usize;
+    let mut len = 0u64;
+    if let Ok(bytes) = fs::read(path) {
+        len = bytes.len() as u64;
+        let text = String::from_utf8_lossy(&bytes);
+        let mut offset = 0u64;
+        for line in text.split_inclusive('\n') {
+            offsets.insert(log_key(line.trim_end_matches('\n')).to_string(), offset);
+            offset += line.len() as u64;
+            lines += 1;
+        }
+    }
+    LogIndex {
+        len,
+        lines,
+        offsets,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct FileStamp {
     len: u64,
@@ -533,8 +585,12 @@ impl Store {
     }
 
     fn log(&self, level: &str, message: &str) {
-        let (should_log, cap) = self.with_prefs(|cache| {
-            (level_rank(level) <= cache.log_rank, cache.log_cap)
+        let (should_log, cap, rank) = self.with_prefs(|cache| {
+            (
+                level_rank(level) <= cache.log_rank,
+                cache.log_cap,
+                cache.log_rank,
+            )
         });
         if !should_log {
             return;
@@ -557,35 +613,114 @@ impl Store {
         if guard.is_none() {
             return;
         }
+        let letter = level.chars().next().unwrap_or('I');
+        let key = format!("{} {}", letter, message);
+        let line = format!("[{}] {}\n", stamp, key);
+        let mut leftovers = false;
         if let Ok(mut file) = OpenOptions::new()
+            .read(true)
+            .write(true)
             .create(true)
-            .append(true)
             .open(self.path(LOG_FILE))
         {
-            let letter = level.chars().next().unwrap_or('I');
-            let _ = writeln!(file, "[{}] {} {}", stamp, letter, message);
+            let len = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+            let mut index = LOG_INDEX.lock().unwrap_or_else(|err| err.into_inner());
+            if index.as_ref().map(|known| known.len) != Some(len) {
+                *index = Some(build_log_index(&self.path(LOG_FILE)));
+            }
+            if let Some(known) = index.as_mut() {
+                leftovers = known.lines > known.offsets.len();
+                let mut refreshed = false;
+                if let Some(offset) = known.offsets.get(&key).copied() {
+                    let mut probe = vec![0u8; 22 + key.len()];
+                    if file.seek(SeekFrom::Start(offset)).is_ok()
+                        && file.read_exact(&mut probe).is_ok()
+                        && log_key(String::from_utf8_lossy(&probe).trim_end_matches('\n')) == key
+                    {
+                        if file.seek(SeekFrom::Start(offset)).is_ok() {
+                            let _ = file.write_all(line.as_bytes());
+                        }
+                        refreshed = true;
+                    }
+                }
+                if !refreshed
+                    && file.seek(SeekFrom::End(0)).is_ok()
+                    && file.write_all(line.as_bytes()).is_ok()
+                {
+                    known.offsets.insert(key, len);
+                    known.len = len + line.len() as u64;
+                    known.lines += 1;
+                }
+            }
         }
-        self.trim_log_cap(cap);
+        if leftovers {
+            self.compact_log(cap, rank, true);
+        } else {
+            self.compact_log(cap, rank, false);
+        }
     }
 
-    fn trim_log_cap(&self, cap: usize) {
+    fn compact_log(&self, cap: usize, max_rank: u8, force: bool) {
         let path = self.path(LOG_FILE);
-        let Ok(meta) = fs::metadata(&path) else {
-            return;
-        };
-        if meta.len() <= cap as u64 {
-            return;
+        if !force {
+            let Ok(meta) = fs::metadata(&path) else {
+                return;
+            };
+            if meta.len() <= cap as u64 {
+                return;
+            }
         }
         let Ok(bytes) = fs::read(&path) else {
             return;
         };
-        let cut = bytes.len().saturating_sub(cap);
-        let begin = bytes[cut..]
-            .iter()
-            .position(|byte| *byte == b'\n')
-            .map(|at| cut + at + 1)
-            .unwrap_or(bytes.len());
-        let _ = atomic_write(&path, &bytes[begin..]);
+        let text = String::from_utf8_lossy(&bytes);
+        let kept: Vec<&str> = text
+            .lines()
+            .filter(|line| match log_key(line).chars().next() {
+                Some('E') => max_rank >= 1,
+                Some('I') => max_rank >= 2,
+                Some('D') => max_rank >= 3,
+                _ => true,
+            })
+            .collect();
+        let mut last: HashMap<&str, usize> = HashMap::with_capacity(kept.len());
+        for (index, line) in kept.iter().enumerate() {
+            last.insert(log_key(line), index);
+        }
+        let mut unique: Vec<&str> = Vec::with_capacity(kept.len());
+        for (index, line) in kept.iter().enumerate() {
+            if last.get(log_key(line)) == Some(&index) {
+                unique.push(line);
+            }
+        }
+        let budget = cap / 2;
+        let mut used = 0usize;
+        let mut start = unique.len();
+        while start > 0 {
+            let next = unique[start - 1].len() + 1;
+            if used + next > budget {
+                break;
+            }
+            used += next;
+            start -= 1;
+        }
+        let mut out = String::with_capacity(used);
+        let mut offsets = HashMap::with_capacity(unique.len() - start);
+        let mut offset = 0u64;
+        for line in &unique[start..] {
+            offsets.insert(log_key(line).to_string(), offset);
+            out.push_str(line);
+            out.push('\n');
+            offset += line.len() as u64 + 1;
+        }
+        if atomic_write_opt(&path, out.as_bytes(), false) {
+            let mut index = LOG_INDEX.lock().unwrap_or_else(|err| err.into_inner());
+            *index = Some(LogIndex {
+                len: offset,
+                lines: unique.len() - start,
+                offsets,
+            });
+        }
     }
 }
 
@@ -776,6 +911,7 @@ fn save_runtime(store: &Store, runtime: &Runtime) {
 
 const SAMPLE_INTERVAL: Duration = Duration::from_secs(5);
 const UI_WINDOW: Duration = Duration::from_secs(20);
+const IDLE_POLL: Duration = Duration::from_millis(500);
 const LOSS_WINDOW: usize = 20;
 
 struct Monitor {
@@ -870,8 +1006,10 @@ impl Monitor {
     }
 
     fn next_due(&self) -> Option<Duration> {
-        self.last
-            .map(|at| SAMPLE_INTERVAL.saturating_sub(at.elapsed()))
+        Some(match self.last {
+            Some(at) => SAMPLE_INTERVAL.saturating_sub(at.elapsed()),
+            None => IDLE_POLL,
+        })
     }
 
     fn write_metrics(&mut self, store: &Store, latency: i64, jitter: i64, loss: usize) {
@@ -902,7 +1040,7 @@ impl Monitor {
             loss,
             epoch()
         );
-        if atomic_write(&path, json.as_bytes()) {
+        if atomic_write_opt(&path, json.as_bytes(), false) {
             self.prefix_cache = Some((file_stamp(&path), prefix));
         }
     }
@@ -932,7 +1070,7 @@ fn parse_ping_rtts(text: &str) -> ([f64; 2], usize) {
 
 fn ping_pair(host: &str) -> ([f64; 2], usize) {
     let Ok(output) = Command::new("/system/bin/ping")
-        .args(["-c", "2", "-W", "1", host])
+        .args(["-c", "2", "-i", "0.2", "-W", "1", host])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -955,81 +1093,464 @@ fn run_command(program: &str, args: &[&str]) -> Option<Output> {
         .ok()
 }
 
-fn legacy_script(store: &Store) -> PathBuf {
-    if let Ok(path) = std::env::var("VINNET_LEGACY") {
-        return PathBuf::from(path);
+fn sysctl_path(key: &str) -> PathBuf {
+    PathBuf::from("/proc/sys").join(key.replace('.', "/"))
+}
+
+fn sysctl_read(key: &str) -> Option<String> {
+    let text = fs::read_to_string(sysctl_path(key)).ok()?;
+    let value = text.trim();
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_string())
     }
-    let core = store.path("service.sh");
-    if core.exists() {
-        return core;
+}
+
+fn sysctl_write(key: &str, value: &str) -> Result<(), String> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .open(sysctl_path(key))
+        .map_err(|error| format!("sysctl {} failed: {}", key, error))?;
+    file.write_all(format!("{}\n", value).as_bytes())
+        .map_err(|error| format!("sysctl {} failed: {}", key, error))
+}
+
+fn cmd_wifi(args: &[&str]) -> Result<(), String> {
+    let mut all = Vec::with_capacity(args.len() + 1);
+    all.push("wifi");
+    all.extend_from_slice(args);
+    let output = run_command("cmd", &all).ok_or_else(|| "cmd unavailable".to_string())?;
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    if output.status.success() && !text.contains("Command execution failed") {
+        Ok(())
+    } else {
+        Err(text.trim().to_string())
     }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        let candidate = dir.join("service.sh");
-        if candidate.exists() {
-            return candidate;
+}
+
+fn ip_reach_apply(value: &str) -> Result<(), String> {
+    let set = if value == "ON" { "disabled" } else { "enabled" };
+    cmd_wifi(&["set-ipreach-disconnect", set])
+}
+
+fn ip_reach_live() -> Option<String> {
+    let output = run_command("cmd", &["wifi", "get-ipreach-disconnect"])?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = stdout_trim(&output);
+    if text.is_empty() {
+        return None;
+    }
+    Some(if text.contains("false") { "ON" } else { "OFF" }.to_string())
+}
+
+fn low_latency_apply(store: &Store, value: &str) -> Result<(), String> {
+    if value == "ON" {
+        let _ = cmd_wifi(&["force-low-latency-mode", "disabled"]);
+        if cmd_wifi(&["force-low-latency-mode", "enabled"]).is_ok() {
+            return Ok(());
+        }
+        let _ = cmd_wifi(&["force-hi-perf-mode", "disabled"]);
+        let result = cmd_wifi(&["force-hi-perf-mode", "enabled"]);
+        if result.is_ok() {
+            store.log(
+                "Debug",
+                "Wi-Fi Force Low Latency Mode | low-latency rejected, hi-perf used",
+            );
+        }
+        return result;
+    }
+    let low = cmd_wifi(&["force-low-latency-mode", "disabled"]);
+    let high = cmd_wifi(&["force-hi-perf-mode", "disabled"]);
+    match (low, high) {
+        (Err(low), Err(high)) => Err(format!("{} | {}", low, high)),
+        _ => Ok(()),
+    }
+}
+
+fn low_latency_mask(text: &str) -> Option<u64> {
+    let mut records = text.split("Dump of ClientModeImpl");
+    records.next();
+    let mut completed = None;
+    for record in records {
+        if record.contains("curState=<QUIT>") || !record.contains("Supplicant state: COMPLETED") {
+            continue;
+        }
+        let mut mask = None;
+        for line in record.lines() {
+            if !line.contains("mPowerSaveDisableRequests") {
+                continue;
+            }
+            let mut fields = line
+                .trim_start()
+                .split(|ch: char| ch.is_whitespace() || ch == ':' || ch == '=')
+                .filter(|part| !part.is_empty());
+            fields.next();
+            if let Some(value) = fields.next() {
+                mask = Some(value.parse::<u64>().unwrap_or(0));
+            }
+        }
+        if completed.is_none() {
+            completed = mask;
         }
     }
-    PathBuf::from("/data/adb/modules/VinNet/service.sh")
+    completed
 }
 
-fn legacy(store: &Store, args: &[&str]) -> Option<Output> {
-    let script = legacy_script(store);
-    let mut command = Command::new("sh");
-    command.arg(script);
-    command.env("VINNET_SHELL", "1");
-    for arg in args {
-        command.arg(arg);
+fn low_latency_live() -> Option<String> {
+    let output = run_command("dumpsys", &["wifi"])?;
+    if !output.status.success() {
+        return None;
     }
-    command.stdin(Stdio::null()).output().ok()
+    let mask = low_latency_mask(&String::from_utf8_lossy(&output.stdout))?;
+    Some(if mask % 4 == 2 || mask % 4 == 3 { "ON" } else { "OFF" }.to_string())
 }
 
-fn legacy_ok(store: &Store, args: &[&str]) -> bool {
-    legacy(store, args)
+fn tc_bin() -> Option<&'static str> {
+    static TC: OnceLock<Option<&'static str>> = OnceLock::new();
+    *TC.get_or_init(|| {
+        const CANDIDATES: [&str; 8] = [
+            "tc",
+            "/sbin/tc",
+            "/product/bin/tc",
+            "/system_ext/bin/tc",
+            "/system/bin/tc",
+            "/system/xbin/tc",
+            "/odm/bin/tc",
+            "/vendor/bin/tc",
+        ];
+        CANDIDATES.into_iter().find(|path| {
+            Command::new(path)
+                .arg("-V")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|status| status.success())
+                .unwrap_or(false)
+        })
+    })
+}
+
+fn tc(args: &[&str]) -> Option<Output> {
+    let mut all = Vec::with_capacity(args.len() + 1);
+    all.push("qdisc");
+    all.extend_from_slice(args);
+    run_command(tc_bin()?, &all)
+}
+
+fn interface_eligible(name: &str) -> bool {
+    const SKIP: &[&str] = &[
+        "dummy",
+        "tun",
+        "tap",
+        "sit",
+        "ip6tnl",
+        "veth",
+        "bond",
+        "bridge",
+        "vxlan",
+        "geneve",
+        "gre",
+        "erspan",
+        "ipsec",
+        "xfrm",
+        "wg",
+        "ifb",
+        "v4-",
+        "v6-",
+        "clat",
+        "464",
+        "p2p",
+        "ap",
+        "swlan",
+        "wlan0h",
+        "wlan0bss",
+        "aware",
+        "nan",
+        "ccmni-lan",
+        "ccmni_lan",
+        "r_rmnet",
+        "ncm",
+        "rndis",
+        "usb",
+        "radio",
+        "rmtfs",
+    ];
+    const ALLOW: &[&str] = &[
+        "wlan", "rmnet", "ccmni", "seth_lte", "sipa", "pdp", "ppp", "wwan", "eth", "enp", "ens",
+        "eno",
+    ];
+    if name == "lo" || name == "rmnet_ctl" || SKIP.iter().any(|prefix| name.starts_with(prefix)) {
+        return false;
+    }
+    name == "gprs" || ALLOW.iter().any(|prefix| name.starts_with(prefix))
+}
+
+fn interface_up(name: &str) -> bool {
+    let Ok(text) = fs::read_to_string(format!("/sys/class/net/{}/flags", name)) else {
+        return false;
+    };
+    let text = text.trim();
+    let flags = match text.strip_prefix("0x") {
+        Some(hex) => u32::from_str_radix(hex, 16),
+        None => text.parse::<u32>(),
+    };
+    flags.map(|value| value & 1 == 1).unwrap_or(false)
+}
+
+fn net_interfaces() -> Vec<String> {
+    let Ok(entries) = fs::read_dir("/sys/class/net") else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| interface_eligible(name) && interface_up(name))
+        .collect();
+    names.sort();
+    names
+}
+
+fn qdisc_spec(store: &Store, key: &str, iface: &str) -> Option<String> {
+    let spec = match key {
+        "pfifo_fast" => "pfifo_fast".to_string(),
+        "fq_codel" => "fq_codel limit 1024 quantum 314".to_string(),
+        "cake" => {
+            let up = store.pref("UpMbit").unwrap_or_default();
+            let up = up.trim();
+            if up.is_empty() || !up.bytes().all(|byte| byte.is_ascii_digit()) {
+                "cake besteffort".to_string()
+            } else {
+                let mbit: u64 = up.parse().unwrap_or(0);
+                format!("cake bandwidth {}kbit besteffort", mbit * 900)
+            }
+        }
+        "fq" => "fq limit 1000 flow_limit 50".to_string(),
+        "sfq" => "sfq divisor 4096 headdrop".to_string(),
+        "codel" => "codel".to_string(),
+        "pie" => "pie bytemode".to_string(),
+        "fq_pie" => "fq_pie limit 1024 quantum 314b".to_string(),
+        "hhf" => "hhf admit_bytes 32768 non_hh_weight 4".to_string(),
+        "sfb" => {
+            let limit = fs::read_to_string(format!("/sys/class/net/{}/tx_queue_len", iface))
+                .ok()
+                .and_then(|text| text.trim().parse::<u64>().ok());
+            match limit {
+                Some(len) => format!("sfb limit {} penalty_rate 500 penalty_burst 100", len / 5),
+                None => "sfb penalty_rate 500 penalty_burst 100".to_string(),
+            }
+        }
+        _ => return None,
+    };
+    Some(spec)
+}
+
+fn is_handle(text: &str) -> bool {
+    match text.find(':') {
+        Some(at) => at > 0 && text[..at].bytes().all(|byte| byte.is_ascii_hexdigit()),
+        None => false,
+    }
+}
+
+fn egress_lines(text: &str) -> Vec<(String, String)> {
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 2 {
+            continue;
+        }
+        let kind = fields[1];
+        let mut place = "";
+        let mut index = 2;
+        while index < fields.len() {
+            if fields[index] == "parent" {
+                place = fields.get(index + 1).copied().unwrap_or("");
+                break;
+            }
+            if fields[index] == "root" {
+                place = "root";
+                break;
+            }
+            index += 1;
+        }
+        if place == "root" {
+            lines.push((kind.to_string(), "root".to_string()));
+        } else if place.is_empty()
+            || kind == "clsact"
+            || kind == "ingress"
+            || place.starts_with("ffff:")
+        {
+            continue;
+        } else if is_handle(place) {
+            lines.push((kind.to_string(), place.to_string()));
+        } else {
+            lines.push((kind.to_string(), "lossy".to_string()));
+        }
+    }
+    lines
+}
+
+fn qdisc_kind(lines: &[(String, String)]) -> String {
+    let kids: Vec<&(String, String)> = lines
+        .iter()
+        .filter(|(_, place)| place != "root")
+        .collect();
+    if !kids.is_empty() {
+        let first = &kids[0].0;
+        return if kids.iter().all(|(kind, _)| kind == first) {
+            first.clone()
+        } else {
+            "custom".to_string()
+        };
+    }
+    lines
+        .iter()
+        .find(|(_, place)| place == "root")
+        .map(|(kind, _)| kind.clone())
+        .unwrap_or_else(|| "none".to_string())
+}
+
+fn tc_replace(args: &[&str]) -> bool {
+    tc(args)
         .map(|output| output.status.success())
         .unwrap_or(false)
 }
 
-fn legacy_apply(store: &Store, args: &[&str], error: &str) -> Result<(), String> {
-    if legacy_ok(store, args) {
+fn qdisc_apply_interface(iface: &str, spec: &str) -> Result<(), String> {
+    let output = tc(&["show", "dev", iface]).ok_or_else(|| "structure unreadable".to_string())?;
+    if !output.status.success() {
+        return Err("structure unreadable".to_string());
+    }
+    let mut lines = egress_lines(&String::from_utf8_lossy(&output.stdout));
+    let mut kids: Vec<(String, String)> = lines
+        .iter()
+        .filter(|(_, place)| place != "root" && place != "lossy")
+        .cloned()
+        .collect();
+    let root_kind = lines
+        .iter()
+        .find(|(_, place)| place == "root")
+        .map(|(kind, _)| kind.clone())
+        .unwrap_or_default();
+    let lossy = lines.iter().any(|(_, place)| place == "lossy");
+    if !kids.is_empty() || lossy {
+        if kids.is_empty() && root_kind == "mq" && tc_replace(&["replace", "dev", iface, "root", "mq"])
+        {
+            if let Some(output) = tc(&["show", "dev", iface]) {
+                lines = egress_lines(&String::from_utf8_lossy(&output.stdout));
+                kids = lines
+                    .iter()
+                    .filter(|(_, place)| place != "root" && place != "lossy")
+                    .cloned()
+                    .collect();
+            }
+        }
+        if kids.is_empty() {
+            return Err(format!("queues unaddressable | root {}", root_kind));
+        }
+        let mut changed = false;
+        for (_, handle) in &kids {
+            if handle.is_empty() {
+                continue;
+            }
+            let mut args = vec!["replace", "dev", iface, "parent", handle.as_str()];
+            args.extend(spec.split_whitespace());
+            if tc_replace(&args) {
+                changed = true;
+            }
+        }
+        return if changed {
+            Ok(())
+        } else {
+            Err("no parent accepted the discipline".to_string())
+        };
+    }
+    let mut args = vec!["replace", "dev", iface, "root"];
+    args.extend(spec.split_whitespace());
+    if tc_replace(&args) {
         Ok(())
     } else {
-        Err(error.to_string())
+        Err("tc rejected the discipline".to_string())
     }
+}
+
+fn qdisc_apply_leaf(iface: &str, key: &str, spec: &str) -> Result<(), String> {
+    let tuned = qdisc_apply_interface(iface, spec);
+    if tuned.is_ok() || key != "cake" {
+        return tuned;
+    }
+    qdisc_apply_interface(iface, "cake")
+}
+
+fn apply_qdisc(store: &Store, key: &str, target: &str) -> Result<(), String> {
+    tc_bin().ok_or_else(|| "tc unavailable".to_string())?;
+    qdisc_spec(store, key, "").ok_or_else(|| format!("{} is not a supported value", key))?;
+    if target != "all" {
+        return match qdisc_spec(store, key, target) {
+            Some(spec) => qdisc_apply_leaf(target, key, &spec),
+            None => Err(format!("{} is not a supported value", key)),
+        };
+    }
+    let interfaces = net_interfaces();
+    if interfaces.is_empty() {
+        return Err("no eligible interface".to_string());
+    }
+    let mut changed = false;
+    for iface in &interfaces {
+        if let Some(spec) = qdisc_spec(store, key, iface)
+            && qdisc_apply_leaf(iface, key, &spec).is_ok()
+        {
+            changed = true;
+        }
+    }
+    if changed {
+        Ok(())
+    } else {
+        Err("tc rejected the discipline".to_string())
+    }
+}
+
+fn qdisc_list() -> Vec<(String, String)> {
+    if tc_bin().is_none() {
+        return Vec::new();
+    }
+    let mut list = Vec::new();
+    for iface in net_interfaces() {
+        let kind = match tc(&["show", "dev", iface.as_str()]) {
+            Some(output) if output.status.success() => {
+                qdisc_kind(&egress_lines(&String::from_utf8_lossy(&output.stdout)))
+            }
+            _ => "unknown".to_string(),
+        };
+        list.push((iface, kind));
+    }
+    list
 }
 
 fn real_disc(disc: &str) -> bool {
     disc != "none" && disc != "unknown"
 }
 
-fn qdisc_list(store: &Store) -> Vec<(String, String)> {
-    let output = match legacy(store, &["qdisc-list"]) {
-        Some(output) if output.status.success() => output,
-        _ => return Vec::new(),
-    };
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.split_whitespace();
-            let iface = parts.next()?.to_string();
-            let disc = parts.next()?.to_string();
-            if iface == "-" || disc == "-" {
-                return None;
-            }
-            Some((iface, disc))
-        })
-        .collect()
-}
-
-fn read_global_raw(entries: &[(&str, &str, &str)]) -> Option<String> {
+fn read_switch_raw(backend: Backend, entries: &[(&str, &str, &str)]) -> Option<String> {
     let mut parts = Vec::new();
     for (key, _, _) in entries {
-        let output = run_command("settings", &["get", "global", key])?;
-        if !output.status.success() {
-            return None;
-        }
-        let value = stdout_trim(&output);
+        let value = match backend {
+            Backend::Settings => {
+                let output = run_command("settings", &["get", "global", key])?;
+                if !output.status.success() {
+                    return None;
+                }
+                stdout_trim(&output)
+            }
+            Backend::Sysctl => sysctl_read(key)?,
+        };
         if value.is_empty() {
             return None;
         }
@@ -1038,7 +1559,7 @@ fn read_global_raw(entries: &[(&str, &str, &str)]) -> Option<String> {
     Some(parts.join(";"))
 }
 
-fn normalize_global(raw: &str, entries: &[(&str, &str, &str)]) -> String {
+fn normalize_switch(raw: &str, entries: &[(&str, &str, &str)]) -> String {
     let map: HashMap<&str, &str> = raw
         .split(';')
         .filter_map(|part| part.split_once('='))
@@ -1064,30 +1585,67 @@ fn normalize_global(raw: &str, entries: &[(&str, &str, &str)]) -> String {
     }
 }
 
-fn set_global(entries: &[(&str, &str, &str)], value: &str) -> Result<(), String> {
+fn write_switch(
+    backend: Backend,
+    entries: &[(&str, &str, &str)],
+    value: &str,
+) -> Result<(), String> {
     for (key, on, off) in entries {
         let raw = if value == "ON" { *on } else { *off };
-        let output = run_command("settings", &["put", "global", key, raw])
-            .ok_or_else(|| format!("settings unavailable for {}", key))?;
-        if !output.status.success() {
-            let error = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            return Err(format!("settings {} failed: {}", key, error));
+        match backend {
+            Backend::Settings => {
+                let output = run_command("settings", &["put", "global", key, raw])
+                    .ok_or_else(|| format!("settings unavailable for {}", key))?;
+                if !output.status.success() {
+                    let error = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                    return Err(format!("settings {} failed: {}", key, error));
+                }
+            }
+            Backend::Sysctl => sysctl_write(key, raw)?,
         }
     }
     Ok(())
 }
 
-fn live_state(store: &Store, id: &str) -> Option<String> {
-    let tweak = find_tweak(id)?;
-    match tweak.kind {
-        Kind::Global(entries) => {
-            let raw = read_global_raw(entries)?;
-            Some(normalize_global(&raw, entries))
+fn restore_switch(backend: Backend, raw: &str) -> Result<(), String> {
+    for part in raw.split(';') {
+        let (key, value) = part
+            .split_once('=')
+            .ok_or_else(|| "bad stored value".to_string())?;
+        match backend {
+            Backend::Settings => {
+                let output = if value == "null" {
+                    run_command("settings", &["delete", "global", key])
+                } else {
+                    run_command("settings", &["put", "global", key, value])
+                }
+                .ok_or_else(|| "settings unavailable".to_string())?;
+                if !output.status.success() {
+                    return Err(format!("restore {} failed", key));
+                }
+            }
+            Backend::Sysctl => sysctl_write(key, value)?,
+        }
+    }
+    Ok(())
+}
+
+fn live_state(id: &str) -> Option<String> {
+    match find_tweak(id)?.kind {
+        Kind::Switch(backend, entries) => {
+            let raw = read_switch_raw(backend, entries)?;
+            Some(normalize_switch(&raw, entries))
+        }
+        Kind::SysctlValue(keys) => {
+            let mut parts = Vec::with_capacity(keys.len());
+            for key in keys {
+                parts.push(sysctl_read(key)?);
+            }
+            Some(parts.join("+"))
         }
         Kind::Qdisc => {
-            let list = qdisc_list(store);
             let mut current: Option<String> = None;
-            for (_, disc) in list {
+            for (_, disc) in qdisc_list() {
                 if !real_disc(&disc) {
                     continue;
                 }
@@ -1099,49 +1657,48 @@ fn live_state(store: &Store, id: &str) -> Option<String> {
             }
             current
         }
-        Kind::Legacy => {
-            let output = legacy(store, &["state", id])?;
-            if !output.status.success() {
-                return None;
-            }
-            let value = stdout_trim(&output);
-            if value.is_empty() { None } else { Some(value) }
-        }
+        Kind::IpReach => ip_reach_live(),
+        Kind::LowLatency => low_latency_live(),
     }
 }
 
-fn capture_prior(store: &Store, id: &str) -> Option<Prior> {
-    let tweak = find_tweak(id)?;
-    match tweak.kind {
+fn capture_prior(id: &str) -> Option<Prior> {
+    match find_tweak(id)?.kind {
         Kind::Qdisc => {
-            let list = qdisc_list(store);
+            let list = qdisc_list();
             if list.is_empty() {
                 None
             } else {
                 Some(Prior::Qdisc(list))
             }
         }
-        Kind::Global(entries) => {
-            let raw = read_global_raw(entries)?;
+        Kind::Switch(backend, entries) => {
+            let raw = read_switch_raw(backend, entries)?;
             Some(Prior::Value {
-                norm: normalize_global(&raw, entries),
+                norm: normalize_switch(&raw, entries),
                 raw: Some(raw),
             })
         }
-        Kind::Legacy => live_state(store, id).map(|norm| Prior::Value { norm, raw: None }),
+        _ => live_state(id).map(|norm| Prior::Value { norm, raw: None }),
     }
 }
 
 fn apply_tweak(store: &Store, id: &str, value: &str, target: &str) -> Result<(), String> {
-    let tweak = find_tweak(id).ok_or_else(|| "unknown tweak".to_string())?;
-    match tweak.kind {
-        Kind::Qdisc => legacy_apply(
-            store,
-            &["raw", "QDISC", value, target],
-            "tc rejected the discipline",
-        ),
-        Kind::Global(entries) => set_global(entries, value),
-        Kind::Legacy => legacy_apply(store, &["raw", id, value, target], "apply command failed"),
+    match find_tweak(id).ok_or_else(|| "unknown tweak".to_string())?.kind {
+        Kind::Qdisc => apply_qdisc(store, value, target),
+        Kind::Switch(backend, entries) => write_switch(backend, entries, value),
+        Kind::SysctlValue(keys) => {
+            let parts: Vec<&str> = value.split('+').collect();
+            if parts.len() != keys.len() {
+                return Err("value does not match the sysctl keys".to_string());
+            }
+            for (key, part) in keys.iter().zip(parts) {
+                sysctl_write(key, part)?;
+            }
+            Ok(())
+        }
+        Kind::IpReach => ip_reach_apply(value),
+        Kind::LowLatency => low_latency_apply(store, value),
     }
 }
 
@@ -1152,43 +1709,27 @@ fn restore_prior(store: &Store, id: &str, prior: &Prior) -> Result<(), String> {
                 if !real_disc(disc) {
                     continue;
                 }
-                if !legacy_ok(store, &["raw", "QDISC", disc, iface]) {
+                if apply_qdisc(store, disc, iface).is_err() {
                     return Err(format!("restore {} on {} failed", disc, iface));
                 }
             }
             Ok(())
         }
-        Prior::Value { norm, raw } => match raw {
-            Some(raw) => {
-                for part in raw.split(';') {
-                    let (key, value) = part
-                        .split_once('=')
-                        .ok_or_else(|| "bad stored value".to_string())?;
-                    let output = if value == "null" {
-                        run_command("settings", &["delete", "global", key])
-                    } else {
-                        run_command("settings", &["put", "global", key, value])
-                    }
-                    .ok_or_else(|| "settings unavailable".to_string())?;
-                    if !output.status.success() {
-                        return Err(format!("restore {} failed", key));
-                    }
-                }
-                Ok(())
-            }
-            None => legacy_apply(store, &["raw", id, norm, "all"], "restore command failed"),
+        Prior::Value { norm, raw } => match (raw, find_tweak(id).map(|tweak| tweak.kind)) {
+            (Some(raw), Some(Kind::Switch(backend, _))) => restore_switch(backend, raw),
+            _ => apply_tweak(store, id, norm, "all"),
         },
     }
 }
 
-fn verify_tweak(store: &Store, id: &str, value: &str) -> bool {
-    live_state(store, id).as_deref() == Some(value)
+fn verify_tweak(id: &str, value: &str) -> bool {
+    live_state(id).as_deref() == Some(value)
 }
 
-fn verify_prior(store: &Store, id: &str, prior: &Prior) -> bool {
+fn verify_prior(id: &str, prior: &Prior) -> bool {
     match prior {
         Prior::Qdisc(expected) => {
-            let current = qdisc_list(store);
+            let current = qdisc_list();
             expected.iter().all(|(iface, disc)| {
                 if !real_disc(disc) {
                     return true;
@@ -1200,7 +1741,7 @@ fn verify_prior(store: &Store, id: &str, prior: &Prior) -> bool {
                     .unwrap_or(true)
             })
         }
-        Prior::Value { norm, .. } => live_state(store, id).as_deref() == Some(norm.as_str()),
+        Prior::Value { norm, .. } => live_state(id).as_deref() == Some(norm.as_str()),
     }
 }
 
@@ -1684,7 +2225,7 @@ impl Engine {
                     None => {
                         retry_at = Instant::now() + RETRY_LOGCAT;
                         self.store
-                            .log("Error", "foreground detector | logcat unavailable, polling");
+                            .log("Error", "foreground detector | logcat unavailable, retrying");
                     }
                 }
             }
@@ -1732,12 +2273,11 @@ impl Engine {
                     }
                 }
             } else {
-                let poll = if self.screen_on {
-                    Duration::from_millis(500)
-                } else {
-                    Duration::from_secs(2)
-                };
-                thread::sleep(poll);
+                let mut wait = Duration::from_secs(5).saturating_sub(map_checked.elapsed());
+                if let Some(due) = monitor.next_due() {
+                    wait = wait.min(due);
+                }
+                thread::sleep(wait.min(retry_at.saturating_duration_since(Instant::now())));
             }
 
             if self.screen_on && self.resolve_due {
@@ -1962,7 +2502,7 @@ impl Engine {
                 );
                 continue;
             }
-            let prior = match capture_prior(&self.store, tweak.id) {
+            let prior = match capture_prior(tweak.id) {
                 Some(prior) => prior,
                 None => {
                     self.store.log(
@@ -1993,7 +2533,7 @@ impl Engine {
 
             match apply_tweak(&self.store, tweak.id, &value, "all") {
                 Ok(()) => {
-                    if verify_tweak(&self.store, tweak.id, &value) {
+                    if verify_tweak(tweak.id, &value) {
                         applied += 1;
                         self.store
                             .log("Info", &format!("{} | {} applied", tweak.id, value));
@@ -2004,7 +2544,7 @@ impl Engine {
                                 "{} | {} not verified (live {:?})",
                                 tweak.id,
                                 value,
-                                live_state(&self.store, tweak.id)
+                                live_state(tweak.id)
                             ),
                         );
                     }
@@ -2033,7 +2573,7 @@ impl Engine {
         for entry in applied.iter().rev() {
             match restore_prior(&self.store, &entry.id, &entry.prior) {
                 Ok(()) => {
-                    if !verify_prior(&self.store, &entry.id, &entry.prior) {
+                    if !verify_prior(&entry.id, &entry.prior) {
                         self.store
                             .log("Error", &format!("{} | restore not verified", entry.id));
                     }
@@ -2286,7 +2826,7 @@ fn test_tweak(store: &Store, id: &str, value: &str) -> String {
         None => return "FAIL:lock".to_string(),
     };
 
-    let prior = match capture_prior(store, id) {
+    let prior = match capture_prior(id) {
         Some(prior) => prior,
         None => return "FAIL:current state unreadable".to_string(),
     };
@@ -2298,8 +2838,8 @@ fn test_tweak(store: &Store, id: &str, value: &str) -> String {
     }
     thread::sleep(Duration::from_millis(300));
 
-    if !verify_tweak(store, id, value) {
-        let live = live_state(store, id).unwrap_or_else(|| "unreadable".to_string());
+    if !verify_tweak(id, value) {
+        let live = live_state(id).unwrap_or_else(|| "unreadable".to_string());
         let _ = restore_prior(store, id, &prior);
         return format!("FAIL:system reports {} instead of {}", live, value);
     }
@@ -2346,31 +2886,7 @@ fn cmd_pref(store: &Store, args: &[String]) {
                 println!("FAIL:invalid request");
                 return;
             }
-            let result = if matches!(find_tweak(&id).map(|tweak| tweak.kind), Some(Kind::Legacy)) {
-                let prior = capture_prior(store, &id);
-                let output = match legacy(store, &["test-tweak", &id, &value]) {
-                    Some(output) if output.status.success() => stdout_trim(&output),
-                    Some(output) => {
-                        let error = String::from_utf8_lossy(&output.stderr).trim().to_string();
-                        format!(
-                            "FAIL:{}",
-                            if error.is_empty() {
-                                "shell test"
-                            } else {
-                                &error
-                            }
-                        )
-                    }
-                    None => "FAIL:shell test".to_string(),
-                };
-                if let Some(prior) = prior {
-                    let _ = restore_prior(store, &id, &prior);
-                }
-                output
-            } else {
-                test_tweak(store, &id, &value)
-            };
-            println!("{}", result);
+            println!("{}", test_tweak(store, &id, &value));
         }
         _ => println!("usage: pref get <id> | set <id> <value> | clear <id> | test <id> <value>"),
     }
@@ -2476,14 +2992,515 @@ fn cmd_state(store: &Store) {
     println!("profiles={}", store.profiles().len());
 }
 
+const BOOT_LIVE_IDS: &[&str] = &[
+    "IP Reach Disconnect",
+    "Wi-Fi Force Low Latency Mode",
+    "Network Avoid Bad Wi-Fi & Mobile Data Always ON",
+    "BLE Scan Always Enabled",
+    "Wi-Fi Scan Throttle",
+    "NetDev Max Backlog",
+    "NetDev Budget + Budget Usecs",
+    "TCP Slow Start After Idle",
+];
+
+fn plain_pref(store: &Store, key: &str) -> String {
+    store.with_prefs(|cache| cache.map.get(key).cloned().unwrap_or_default())
+}
+
+fn plain_pref_or(store: &Store, key: &str, fallback: &str) -> String {
+    let value = plain_pref(store, key);
+    if value.is_empty() {
+        fallback.to_string()
+    } else {
+        value
+    }
+}
+
+fn save_pref_key(store: &Store, key: &str, value: &str) -> bool {
+    store.update_map(PREF_FILE, |map| {
+        if key == "Pref:QDISC" {
+            map.retain(|name, _| !(name.starts_with("Pref:QDISC:") || name.starts_with("QDISC:")));
+        }
+        map.insert(key.to_string(), value.to_string());
+    })
+}
+
+fn raw_live(id: &str) -> Option<String> {
+    match find_tweak(id)?.kind {
+        Kind::IpReach => {
+            let output = run_command("cmd", &["wifi", "get-ipreach-disconnect"])?;
+            if !output.status.success() {
+                return None;
+            }
+            let text = stdout_trim(&output);
+            if text.is_empty() { None } else { Some(text) }
+        }
+        Kind::LowLatency => {
+            let output = run_command("dumpsys", &["wifi"])?;
+            if !output.status.success() {
+                return None;
+            }
+            Some((low_latency_mask(&String::from_utf8_lossy(&output.stdout))? % 4).to_string())
+        }
+        Kind::Switch(backend, entries) => {
+            let raw = read_switch_raw(backend, entries)?;
+            let map: HashMap<&str, &str> = raw
+                .split(';')
+                .filter_map(|part| part.split_once('='))
+                .collect();
+            if entries.len() == 1 {
+                return map.get(entries[0].0).map(|value| value.to_string());
+            }
+            let all_on = entries
+                .iter()
+                .all(|(key, on, _)| map.get(key).copied() == Some(*on));
+            Some(if all_on { entries[0].1 } else { entries[0].2 }.to_string())
+        }
+        Kind::SysctlValue(keys) => {
+            let mut parts = Vec::with_capacity(keys.len());
+            for key in keys {
+                parts.push(sysctl_read(key)?);
+            }
+            Some(parts.join("+"))
+        }
+        Kind::Qdisc => None,
+    }
+}
+
+fn cmd_check(store: &Store, id: &str) {
+    if id == "QDISC" {
+        let list = qdisc_list();
+        if list.is_empty() {
+            println!("- -");
+        } else {
+            for (iface, disc) in list {
+                println!("{} {}", iface, disc);
+            }
+        }
+        return;
+    }
+    if let Some(value) = raw_live(id) {
+        store.log("Debug", &format!("check | {} | live {}", id, value));
+        println!("{}", value);
+    }
+}
+
+fn cmd_probe_qdisc() {
+    if tc_bin().is_none() {
+        return;
+    }
+    for key in [
+        "pfifo_fast", "fq_codel", "cake", "fq", "sfq", "codel", "pie", "fq_pie", "hhf", "sfb",
+    ] {
+        if tc_replace(&["replace", "dev", "lo", "root", key]) {
+            println!("{}", key);
+        }
+    }
+    let _ = tc(&["del", "dev", "lo", "root"]);
+}
+
+fn cmd_uplink(store: &Store, args: &[String]) {
+    let Some(value) = args.first() else {
+        std::process::exit(1);
+    };
+    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        std::process::exit(1);
+    }
+    if !save_pref_key(store, "UpMbit", value) {
+        std::process::exit(1);
+    }
+    store.log(
+        "Info",
+        &format!("uplink | {} Mbps saved for cake bandwidth", value),
+    );
+}
+
+fn cmd_setting(store: &Store, name: &str, args: &[String]) {
+    let value = args.first().map(String::as_str);
+    match (name, value) {
+        ("log_level", None) => println!("{}", plain_pref_or(store, "LogLevel", "Error")),
+        ("log_level", Some("Off")) => {
+            if save_pref_key(store, "LogLevel", "Off") {
+                let _ = fs::remove_file(store.path(LOG_FILE));
+            } else {
+                std::process::exit(1);
+            }
+        }
+        ("log_level", Some(level @ ("Error" | "Info" | "Debug"))) => {
+            if !save_pref_key(store, "LogLevel", level) {
+                std::process::exit(1);
+            }
+            let buffer = plain_pref_or(store, "LogBuffer", "32k");
+            store.compact_log(log_buffer_cap(Some(buffer.as_str())), level_rank(level), true);
+            store.log("Info", &format!("settings | log level {}", level));
+        }
+        ("log_buffer", None) => println!("{}", plain_pref_or(store, "LogBuffer", "32k")),
+        ("log_buffer", Some(size @ ("2k" | "8k" | "32k" | "128k" | "512k"))) => {
+            if !save_pref_key(store, "LogBuffer", size) {
+                std::process::exit(1);
+            }
+        }
+        ("theme", None) => println!("{}", plain_pref_or(store, "Theme", "Material")),
+        ("theme", Some(theme @ ("Material" | "MiuiX"))) => {
+            if !save_pref_key(store, "Theme", theme) {
+                std::process::exit(1);
+            }
+        }
+        ("language", None) => {
+            let value = plain_pref(store, "Language");
+            println!(
+                "{}",
+                if value == "Indonesia" {
+                    "Indonesian".to_string()
+                } else {
+                    value
+                }
+            );
+        }
+        ("language", Some(language @ ("English" | "Indonesian" | "Indonesia"))) => {
+            let stored = if language == "Indonesia" {
+                "Indonesian"
+            } else {
+                language
+            };
+            if !save_pref_key(store, "Language", stored) {
+                std::process::exit(1);
+            }
+        }
+        _ => std::process::exit(1),
+    }
+}
+
+fn cmd_export_log(store: &Store) {
+    let text = fs::read_to_string(store.path(LOG_FILE)).unwrap_or_default();
+    if text.trim().is_empty() {
+        eprintln!("EMPTY");
+        std::process::exit(2);
+    }
+    let sent = Command::new("am")
+        .args([
+            "start",
+            "--user",
+            "0",
+            "-a",
+            "android.intent.action.SEND",
+            "-t",
+            "text/plain",
+            "--es",
+            "android.intent.extra.TEXT",
+        ])
+        .arg(text)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false);
+    if !sent {
+        std::process::exit(1);
+    }
+}
+
+fn cmd_log_append(store: &Store, args: &[String]) {
+    for line in args {
+        let (level, rest) = line.split_once(' ').unwrap_or((line.as_str(), line.as_str()));
+        let (tag, message) = rest.split_once(": ").unwrap_or((rest, rest));
+        store.log(level, &format!("{}: {}", tag, message));
+    }
+}
+
+fn cmd_save(store: &Store, args: &[String]) {
+    let (Some(id), Some(value)) = (args.first(), args.get(1)) else {
+        println!("FAIL:invalid request");
+        std::process::exit(1);
+    };
+    let target = args.get(2).map(String::as_str).unwrap_or("all");
+    if id == "QDISC" {
+        if qdisc_spec(store, value, "").is_none() {
+            println!("FAIL:unsupported value");
+            std::process::exit(1);
+        }
+        let key = if target == "all" {
+            "Pref:QDISC".to_string()
+        } else {
+            format!("Pref:QDISC:{}", target)
+        };
+        if !save_pref_key(store, &key, value) {
+            println!("FAIL:save");
+            std::process::exit(1);
+        }
+    } else if !value_allowed(id, value) || !store.set_pref(id, value) {
+        println!("FAIL:invalid request");
+        std::process::exit(1);
+    }
+    let active = load_runtime(store).profile.unwrap_or_default();
+    let class = find_tweak(id).map(|tweak| tweak.class.as_str()).unwrap_or("");
+    if !active.is_empty() && active == class {
+        if let Err(error) = apply_tweak(store, id, value, target) {
+            store.log(
+                "Error",
+                &format!("{} | {} saved, immediate apply failed: {}", id, value, error),
+            );
+        }
+    } else {
+        store.log(
+            "Debug",
+            &format!(
+                "{} | {} saved, {} inactive",
+                id,
+                value,
+                if class.is_empty() { "no profile" } else { class }
+            ),
+        );
+    }
+    println!("OK");
+}
+
+fn cmd_apply(store: &Store, args: &[String]) {
+    let (Some(id), Some(value)) = (args.first(), args.get(1)) else {
+        println!("FAIL:invalid request");
+        std::process::exit(1);
+    };
+    let target = args.get(2).map(String::as_str).unwrap_or("all");
+    if find_tweak(id).is_none() || !value_allowed(id, value) {
+        println!("FAIL:invalid request");
+        std::process::exit(1);
+    }
+    let key = if id == "QDISC" {
+        if target == "all" {
+            "Pref:QDISC".to_string()
+        } else {
+            format!("Pref:QDISC:{}", target)
+        }
+    } else {
+        format!("Pref:{}", id)
+    };
+    if !save_pref_key(store, &key, value) {
+        println!("FAIL:save");
+        std::process::exit(1);
+    }
+    if let Err(error) = apply_tweak(store, id, value, target) {
+        store.log("Error", &format!("{} | {} failed: {}", id, value, error));
+        println!("FAIL:{}", error);
+        std::process::exit(1);
+    }
+    let verified = matches!(
+        find_tweak(id).map(|tweak| tweak.kind),
+        Some(Kind::Qdisc) | Some(Kind::LowLatency)
+    ) || verify_tweak(id, value);
+    if !verified {
+        let live = live_state(id).unwrap_or_else(|| "unreadable".to_string());
+        store.log("Error", &format!("{} | {} not verified (live {})", id, value, live));
+        println!("FAIL:system reports {} instead of {}", live, value);
+        std::process::exit(1);
+    }
+    store.log("Info", &format!("{} | {} applied", id, value));
+    println!("OK");
+}
+
+fn cmd_boot_state(store: &Store) {
+    let mut status = match daemon_pid(store) {
+        Some(pid) => pid.to_string(),
+        None => {
+            start_daemon(store);
+            match daemon_pid(store) {
+                Some(pid) => pid.to_string(),
+                None => "STOPPED".to_string(),
+            }
+        }
+    };
+    if status.is_empty() {
+        status = "STOPPED".to_string();
+    }
+    println!("STATUS:{}", status);
+    let runtime = load_runtime(store);
+    println!("STATE:package={}", runtime.package.unwrap_or_default());
+    println!("STATE:profile={}", runtime.profile.unwrap_or_default());
+    println!("STATE:applied={}", runtime.applied.len());
+    println!("SETTING:language={}", plain_pref(store, "Language"));
+    println!("SETTING:theme={}", plain_pref(store, "Theme"));
+    println!("SETTING:log_level={}", plain_pref_or(store, "LogLevel", "Error"));
+    println!("SETTING:log_buffer={}", plain_pref_or(store, "LogBuffer", "32k"));
+    cmd_bootstrap(store);
+    for (iface, disc) in qdisc_list() {
+        println!("QDISC:{} {}", iface, disc);
+    }
+    for id in BOOT_LIVE_IDS {
+        if let Some(value) = raw_live(id) {
+            println!("LIVE:{}={}", id, value.lines().next().unwrap_or(""));
+        }
+    }
+}
+
+fn which(program: &str) -> Option<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::env::var("PATH")
+        .unwrap_or_default()
+        .split(':')
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .collect();
+    for extra in [
+        "/sbin",
+        "/system/bin",
+        "/system/xbin",
+        "/vendor/bin",
+        "/product/bin",
+        "/system_ext/bin",
+    ] {
+        dirs.push(PathBuf::from(extra));
+    }
+    dirs.into_iter()
+        .map(|dir| dir.join(program))
+        .find(|path| path.is_file())
+}
+
+fn module_dir() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()?
+        .parent()?
+        .parent()?
+        .parent()
+        .map(Path::to_path_buf)
+}
+
+fn getprop(key: &str) -> String {
+    run_command("getprop", &[key])
+        .map(|output| stdout_trim(&output))
+        .unwrap_or_default()
+}
+
+fn diagnose(store: &Store) {
+    let abi = getprop("ro.product.cpu.abi");
+    let arch = if abi.starts_with("arm64") {
+        "Supported (arm64)"
+    } else if abi.starts_with("armeabi") {
+        "Supported (arm)"
+    } else {
+        "Unsupported"
+    };
+    store.log(
+        "Info",
+        &format!("diagnose | ABI={} Architecture={}", abi, arch),
+    );
+    let kernel = run_command("uname", &["-r"])
+        .map(|output| stdout_trim(&output))
+        .unwrap_or_default();
+    store.log(
+        "Info",
+        &format!(
+            "diagnose | device={} {} android={} kernel={}",
+            getprop("ro.product.brand"),
+            getprop("ro.product.model"),
+            getprop("ro.build.version.release"),
+            kernel
+        ),
+    );
+    let version = module_dir()
+        .map(|dir| dir.join("module.prop"))
+        .and_then(|path| fs::read_to_string(path).ok())
+        .and_then(|text| {
+            text.lines()
+                .find_map(|line| line.strip_prefix("version="))
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    store.log("Info", &format!("diagnose | module={}", version));
+    for binary in ["ping", "awk", "tc", "resetprop"] {
+        match which(binary) {
+            Some(path) => store.log("Debug", &format!("diagnose | {} found at {}", binary, path.display())),
+            None => store.log("Error", &format!("diagnose | {} MISSING", binary)),
+        }
+    }
+    let probe = store.dir.join(".WriteProbe");
+    if fs::write(&probe, b"").is_ok() {
+        let _ = fs::remove_file(&probe);
+        store.log("Debug", &format!("diagnose | {} writable", store.dir.display()));
+    } else {
+        store.log(
+            "Error",
+            &format!("diagnose | {} NOT writable", store.dir.display()),
+        );
+    }
+}
+
+fn write_data_head(store: &Store) {
+    let meta = module_dir()
+        .map(|dir| dir.join("module.prop"))
+        .and_then(|path| fs::read_to_string(path).ok())
+        .unwrap_or_default();
+    let field = |key: &str| -> String {
+        meta.lines()
+            .find_map(|line| line.strip_prefix(key))
+            .unwrap_or("")
+            .to_string()
+    };
+    let root = if which("ksud").is_some() {
+        "KernelSU"
+    } else if which("apd").is_some() {
+        "APatch"
+    } else if which("magisk").is_some() {
+        "Magisk"
+    } else {
+        "Unknown"
+    };
+    let kernel = run_command("uname", &["-r"])
+        .map(|output| stdout_trim(&output))
+        .unwrap_or_default();
+    let mut json = String::with_capacity(512);
+    json.push('{');
+    let mut first = true;
+    let mut push = |json: &mut String, key: &str, value: &str| {
+        if !first {
+            json.push(',');
+        }
+        first = false;
+        json.push('"');
+        json.push_str(key);
+        json.push_str("\":\"");
+        push_json_escaped(json, value);
+        json.push('"');
+    };
+    push(&mut json, "ID", &field("id="));
+    push(&mut json, "Name", &field("name="));
+    push(&mut json, "Version", &field("version="));
+    push(&mut json, "VersionCode", &field("versionCode="));
+    push(&mut json, "Author", &field("author="));
+    push(&mut json, "Description", &field("description="));
+    push(&mut json, "Brand", &getprop("ro.product.brand"));
+    push(&mut json, "Model", &getprop("ro.product.model"));
+    push(&mut json, "Android", &getprop("ro.build.version.release"));
+    push(&mut json, "Kernel", &kernel);
+    push(&mut json, "Architecture", &getprop("ro.product.cpu.abi"));
+    push(&mut json, "Root", root);
+    json.push_str(",\"Latency\":\"—\",\"Jitter\":\"—\",\"Loss\":0,\"Timestamp\":0}\n");
+    let _ = atomic_write_opt(&store.path("Data.json"), json.as_bytes(), false);
+}
+
+fn cmd_boot(store: &Store) {
+    wait_boot();
+    if daemon_pid(store).is_some() {
+        return;
+    }
+    if fs::write("/proc/self/oom_score_adj", "-1000\n").is_err() {
+        let _ = fs::write("/proc/self/oom_score_adj", "0\n");
+    }
+    start_daemon(store);
+    thread::sleep(Duration::from_secs(3));
+    diagnose(store);
+    write_data_head(store);
+}
+
 fn usage() {
     println!("VinNet {}", env!("CARGO_PKG_VERSION"));
-    println!("  start | stop | status | run");
-    println!("  bootstrap");
+    println!("  boot | start | stop | status | run");
+    println!("  bootstrap | boot-state");
     println!("  profile get | set <package> <Gaming|Multitasking|None> | clear <package>");
     println!("  pref get <id> | set <id> <value> | clear <id> | test <id> <value>");
-    println!("  tweaks | foreground | state | revert | log [lines] | baseline");
-    println!("  toast <message>");
+    println!("  tweaks | foreground | state | revert | baseline | daemon-log [lines]");
+    println!("  check <id> | probe-qdisc | uplink <mbps>");
+    println!("  log_level | log_buffer | theme | language [value]");
+    println!("  save <id> <value> [target] | apply <id> <value> [target]");
+    println!("  log <level> <tag>: <message> ... | export_log | toast <message>");
 }
 
 fn main() {
@@ -2491,6 +3508,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("run") => run_daemon(store),
+        Some("boot") => cmd_boot(&store),
         Some("start") => {
             start_daemon(&store);
         }
@@ -2501,16 +3519,27 @@ fn main() {
             None => println!("—"),
         },
         Some("bootstrap") => cmd_bootstrap(&store),
+        Some("boot-state") => cmd_boot_state(&store),
         Some("profile") => cmd_profile(&store, &args[1..]),
         Some("pref") => cmd_pref(&store, &args[1..]),
         Some("tweaks") => cmd_tweaks(),
+        Some("check") => cmd_check(&store, args.get(1).map(String::as_str).unwrap_or("")),
+        Some("probe-qdisc") => cmd_probe_qdisc(),
+        Some("uplink") => cmd_uplink(&store, &args[1..]),
+        Some("log_level" | "log_buffer" | "theme" | "language") => {
+            cmd_setting(&store, args[0].as_str(), &args[1..])
+        }
+        Some("export_log") => cmd_export_log(&store),
+        Some("save") => cmd_save(&store, &args[1..]),
+        Some("apply") => cmd_apply(&store, &args[1..]),
         Some("toast") if args.len() >= 2 => {
             probe_overlay_ready();
             quiet_overlay_notification();
             show_toast(&store, &args[1..].join(" "), "");
             println!("OK");
         }
-        Some("log") => cmd_log(&store, &args[1..]),
+        Some("log") => cmd_log_append(&store, &args[1..]),
+        Some("daemon-log") => cmd_log(&store, &args[1..]),
         Some("state") => cmd_state(&store),
         Some("revert") => cmd_revert(&store),
         Some("baseline") => baseline_show(&store),
@@ -2586,21 +3615,21 @@ mod tests {
     }
 
     #[test]
-    fn global_normalization() {
+    fn switch_normalization() {
         let entries = &[
             ("network_avoid_bad_wifi", "0", "1"),
             ("mobile_data_always_on", "0", "1"),
         ];
         assert_eq!(
-            normalize_global("network_avoid_bad_wifi=0;mobile_data_always_on=0", entries),
+            normalize_switch("network_avoid_bad_wifi=0;mobile_data_always_on=0", entries),
             "ON"
         );
         assert_eq!(
-            normalize_global("network_avoid_bad_wifi=1;mobile_data_always_on=1", entries),
+            normalize_switch("network_avoid_bad_wifi=1;mobile_data_always_on=1", entries),
             "OFF"
         );
         assert_eq!(
-            normalize_global("network_avoid_bad_wifi=0;mobile_data_always_on=1", entries),
+            normalize_switch("network_avoid_bad_wifi=0;mobile_data_always_on=1", entries),
             "MIXED"
         );
     }
@@ -2686,6 +3715,135 @@ PING 1.1.1.1 (1.1.1.1) 56(84) bytes of data.
             serialize_flat(&external).as_bytes()
         ));
         assert_eq!(store.language(), "Indonesian");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn log_trim_keeps_newest_lines_within_cap() {
+        let dir = std::env::temp_dir().join(format!("vinnet_log_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::with_dir(dir.clone());
+        let mut map = HashMap::new();
+        map.insert("LogLevel".to_string(), "Info".to_string());
+        map.insert("LogBuffer".to_string(), "2k".to_string());
+        assert!(store.write_map(PREF_FILE, &map));
+        for index in 0..200 {
+            store.log("Info", &format!("line {} {}", index, "x".repeat(80)));
+        }
+        let text = fs::read_to_string(store.path(LOG_FILE)).unwrap();
+        assert!(text.len() <= 2048, "log grew past the cap: {}", text.len());
+        assert!(text.contains("line 199 "));
+        assert!(!text.contains("line 0 "));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sysctl_paths_map_dots_to_directories() {
+        assert_eq!(
+            sysctl_path("net.core.netdev_max_backlog"),
+            PathBuf::from("/proc/sys/net/core/netdev_max_backlog")
+        );
+    }
+
+    #[test]
+    fn interface_filter_matches_the_allowlist() {
+        for name in ["lo", "rmnet_ctl", "ap0", "wlan0bss0", "v4-wlan0", "dummy0", "usb0", "xyz"] {
+            assert!(!interface_eligible(name), "{}", name);
+        }
+        for name in ["wlan0", "rmnet_data0", "ccmni0", "eth0", "gprs", "enp0s2"] {
+            assert!(interface_eligible(name), "{}", name);
+        }
+    }
+
+    #[test]
+    fn egress_lines_classifies_parents() {
+        let text = "\
+qdisc mq 0: root
+qdisc fq_codel 0: parent 1:1 limit 1024p
+qdisc clsact ffff: parent ffff:fff1
+qdisc ingress ffff:fff1 parent ffff:fff1
+qdisc fq 0: parent abc
+";
+        let lines = egress_lines(text);
+        assert_eq!(
+            lines,
+            vec![
+                ("mq".to_string(), "root".to_string()),
+                ("fq_codel".to_string(), "1:1".to_string()),
+                ("fq".to_string(), "lossy".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn qdisc_kind_reads_root_and_children() {
+        let root = egress_lines("qdisc fq_codel 0: root\n");
+        assert_eq!(qdisc_kind(&root), "fq_codel");
+        let uniform = egress_lines("qdisc mq 0: root\nqdisc fq_codel 0: parent 1:1\n");
+        assert_eq!(qdisc_kind(&uniform), "fq_codel");
+        let mixed = egress_lines("qdisc mq 0: root\nqdisc fq_codel 0: parent 1:1\nqdisc sfq 0: parent 1:2\n");
+        assert_eq!(qdisc_kind(&mixed), "custom");
+        assert_eq!(qdisc_kind(&[]), "none");
+    }
+
+    #[test]
+    fn low_latency_mask_takes_the_first_completed_client() {
+        let text = "\
+Dump of ClientModeImpl
+  curState=<QUIT>
+  mPowerSaveDisableRequests: 3
+  Supplicant state: COMPLETED
+Dump of ClientModeImpl
+  curState=<CONNECTED>
+  mPowerSaveDisableRequests: 2
+  Supplicant state: COMPLETED
+";
+        assert_eq!(low_latency_mask(text), Some(2));
+        assert_eq!(low_latency_mask("nothing here"), None);
+    }
+
+    #[test]
+    fn log_compaction_keeps_latest_duplicate_and_current_level() {
+        let dir = std::env::temp_dir().join(format!("vinnet_log2_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::with_dir(dir.clone());
+        let mut map = HashMap::new();
+        map.insert("LogLevel".to_string(), "Debug".to_string());
+        map.insert("LogBuffer".to_string(), "2k".to_string());
+        assert!(store.write_map(PREF_FILE, &map));
+        for index in 0..40 {
+            store.log("Debug", &format!("noise {} {}", index, "y".repeat(60)));
+            store.log("Info", if index % 2 == 0 { "alpha" } else { "beta" });
+        }
+        map.insert("LogLevel".to_string(), "Info".to_string());
+        assert!(store.write_map(PREF_FILE, &map));
+        for index in 0..100 {
+            store.log("Info", &format!("filler {}", index));
+        }
+        let text = fs::read_to_string(store.path(LOG_FILE)).unwrap();
+        assert!(!text.contains("noise"), "over-level lines survived");
+        let mut seen = std::collections::HashSet::new();
+        for line in text.lines() {
+            let key = line.find("] ").map(|at| &line[at + 2..]).unwrap_or(line);
+            assert!(seen.insert(key), "duplicate log key: {}", key);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn repeated_message_refreshes_in_place_without_growing() {
+        let dir = std::env::temp_dir().join(format!("vinnet_log3_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::with_dir(dir.clone());
+        let mut map = HashMap::new();
+        map.insert("LogLevel".to_string(), "Info".to_string());
+        map.insert("LogBuffer".to_string(), "128k".to_string());
+        assert!(store.write_map(PREF_FILE, &map));
+        for _ in 0..50 {
+            store.log("Info", "same message");
+        }
+        let text = fs::read_to_string(store.path(LOG_FILE)).unwrap();
+        assert_eq!(text.lines().count(), 1, "{}", text);
         let _ = fs::remove_dir_all(&dir);
     }
 }
