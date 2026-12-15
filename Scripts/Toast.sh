@@ -30,6 +30,12 @@ VERSION_CODE=$(sed -n 's/^versionCode=//p' "$ROOT/Module/module.prop")
     echo "! Missing $AJ"
     exit 1
 }
+for f in "$BT/aapt2.exe" "$BT/zipalign.exe" "$BT/lib/d8.jar" "$BT/lib/apksigner.jar"; do
+    [ -f "$f" ] || {
+        echo "! Missing $f (check BUILD_TOOLS)"
+        exit 1
+    }
+done
 if ! command -v javac > /dev/null 2>&1; then
     for d in "/c/Program Files/Eclipse Adoptium"/jdk-*/bin; do
         if [ -x "$d/javac" ]; then
@@ -64,11 +70,11 @@ python "$ROOT/Scripts/Icon.py" "$ROOT/Module/webroot/Assets/VinNetBanner2.webp" 
     --version-code "$VERSION_CODE" \
     --version-name "$VERSION"
 
-javac -J-XX:TieredStopAtLevel=1 --release 11 -cp "$AJ" -Xlint:all \
-    -d "$OUT/Classes" $(find "$ROOT/Toast/Source" -name '*.java')
+(cd "$ROOT/Toast/Source" && javac -J-XX:TieredStopAtLevel=1 --release 11 -cp "$AJ" -Xlint:all \
+    -d "$OUT/Classes" $(find . -name '*.java'))
 
-java -Xmx1024M -Xss1m -XX:TieredStopAtLevel=1 -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 \
-    --release --lib "$AJ" --output "$OUT/Dex" $(find "$OUT/Classes" -name '*.class')
+(cd "$OUT/Classes" && java -Xmx1024M -Xss1m -XX:TieredStopAtLevel=1 -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 \
+    --release --lib "$AJ" --output "$OUT/Dex" $(find . -name '*.class'))
 
 python - "$OUT/Base.apk" "$OUT/Dex/classes.dex" "$OUT/Unsigned.apk" << 'PY'
 import sys
