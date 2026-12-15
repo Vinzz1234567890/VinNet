@@ -14,7 +14,7 @@ stale() {
 
 for abi in $ABIS; do
     out="$ROOT/Module/Binaries/$abi/VinNet"
-    if [ -z "${FORCE:-}" ] && ! stale "$out" "$ROOT/Source" "$ROOT/Cargo.toml" "$ROOT/Cargo.lock"; then
+    if [ -z "${FORCE:-}" ] && ! stale "$out" "$ROOT/Source" "$ROOT/Cargo.toml" "$ROOT/Cargo.lock" "$ROOT/.cargo" "$ROOT/Scripts/Daemon.sh"; then
         echo ">> Daemon $abi (up to date)"
         continue
     fi
@@ -32,7 +32,7 @@ else
 fi
 
 zip="$ROOT/Build/VinNet-$(sed -n 's/^version=//p' "$ROOT/Module/module.prop").zip"
-if [ $# -eq 0 ] && [ -z "${FORCE:-}" ] && ! stale "$zip" "$ROOT/Module" "$ROOT/Scripts/Package.sh"; then
+if [ $# -eq 0 ] && [ -z "${FORCE:-}" ] && ! stale "$zip" "$ROOT/Module" "$ROOT/Scripts/Package.sh" "$ROOT/Scripts/Build.sh"; then
     echo ">> Package (up to date)"
 else
     echo ">> Package"
