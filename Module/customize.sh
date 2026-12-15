@@ -72,7 +72,7 @@ InstallToast() {
     appops set "$Toast" SYSTEM_ALERT_WINDOW allow 2> /dev/null \
         || Print "Warning: overlay permission rejected, toast will not show"
     cmd deviceidle whitelist +"$Toast" > /dev/null 2>&1 \
-        || Print "Warning: unable to whitelist $Toast from battery optimisation"
+        || Print "Warning: unable to whitelist $Toast from battery optimization"
 }
 
 DeviceIdentity
