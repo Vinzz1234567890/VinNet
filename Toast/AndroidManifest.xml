@@ -17,10 +17,6 @@
         <receiver
             android:name=".ToastReceiver"
             android:exported="true"
-            android:permission="org.VinNet.Toast.SEND">
-            <intent-filter>
-                <action android:name="org.VinNet.Toast.SHOW" />
-            </intent-filter>
-        </receiver>
+            android:permission="org.VinNet.Toast.SEND" />
     </application>
 </manifest>
