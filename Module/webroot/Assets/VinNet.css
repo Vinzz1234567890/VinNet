@@ -8,7 +8,6 @@
 :root {
     --safe-top: var(--window-inset-top, env(safe-area-inset-top, 0px));
     --safe-bottom: var(--window-inset-bottom, env(safe-area-inset-bottom, 0px));
-    --topbar-h: calc(82px + var(--safe-top));
     --botnav-h: calc(68px + var(--safe-bottom));
     --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
     --ease-smooth: cubic-bezier(0.2, 1, 0.2, 1);
@@ -78,6 +77,10 @@
     box-sizing: border-box;
     -webkit-tap-highlight-color: transparent;
     outline: none;
+}
+
+[hidden] {
+    display: none !important;
 }
 
 :focus-visible {
@@ -169,9 +172,7 @@ textarea {
 }
 
 .Header {
-    position: absolute;
-    inset: 0 0 auto;
-    z-index: 5;
+    flex-shrink: 0;
     padding: calc(16px + var(--safe-top)) 18px 14px;
     background: var(--surf-lo);
     border-bottom: 1px solid color-mix(in srgb, var(--out-var) 40%, transparent);
@@ -220,7 +221,7 @@ textarea {
     overflow-y: auto;
     overscroll-behavior-y: none;
     touch-action: pan-y;
-    padding: calc(var(--topbar-h) + 16px) 14px calc(var(--botnav-h) + 12px);
+    padding: 16px 14px calc(var(--botnav-h) + 12px);
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -592,10 +593,6 @@ textarea {
     color: var(--on-surf-var);
 }
 
-.TweakChips[hidden] {
-    display: none;
-}
-
 .TweakChips {
     display: flex;
     flex-wrap: wrap;
@@ -751,10 +748,6 @@ textarea {
     font-weight: 500;
     text-align: left;
     cursor: pointer;
-}
-
-.TweakSelectItem[hidden] {
-    display: none;
 }
 
 .TweakSelectItem:active,
@@ -953,10 +946,6 @@ textarea {
     outline-offset: 1px;
 }
 
-.AppSearchClear[hidden] {
-    display: none;
-}
-
 .AppSearchClear {
     position: absolute;
     right: 8px;
@@ -1036,10 +1025,6 @@ textarea {
     opacity: 0.78;
 }
 
-.AppBadge[hidden] {
-    display: none;
-}
-
 .AppBadge {
     padding: 3px 9px;
     border-radius: 999px;
@@ -1082,10 +1067,6 @@ textarea {
     flex-direction: column;
     overflow: hidden;
     min-height: 0;
-}
-
-.AppProfileGroup[hidden] {
-    display: none;
 }
 
 .AppProfileGroup {
@@ -1292,7 +1273,7 @@ textarea {
 }
 
 [data-theme="MiuiX"] .Page {
-    padding: calc(var(--topbar-h) + 12px) 16px calc(var(--botnav-h) + 18px);
+    padding: 12px 16px calc(var(--botnav-h) + 18px);
 }
 
 [data-theme="MiuiX"] .Header {
@@ -1426,6 +1407,11 @@ textarea {
 [data-theme="MiuiX"] #PageTweaks>.Card:last-child,
 [data-theme="MiuiX"] #PageTweaks>.Card:has(+ .TweakCategory) {
     border-radius: 0 0 var(--mx-card) var(--mx-card);
+}
+
+[data-theme="MiuiX"] #PageTweaks>.TweakCategory+.Card:last-child,
+[data-theme="MiuiX"] #PageTweaks>.TweakCategory+.Card:has(+ .TweakCategory) {
+    border-radius: var(--mx-card);
 }
 
 [data-theme="MiuiX"] #PageSettings>.Card:nth-child(n+4)::before,
