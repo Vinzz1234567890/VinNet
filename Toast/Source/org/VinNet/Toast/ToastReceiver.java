@@ -43,6 +43,9 @@ public final class ToastReceiver extends BroadcastReceiver {
     private static final int MIN_MS = 3000;
     private static final int MAX_MS = 8000;
 
+    private static final int MAX_TEXT = 240;
+    private static final int MAX_PROFILE = 32;
+
     private static final float AVATAR_DP = 30f;
 
     private static final int ACCENT_GAMING = 0xFFFF7A59;
@@ -65,11 +68,11 @@ public final class ToastReceiver extends BroadcastReceiver {
         if (intent == null || !ACTION_SHOW.equals(intent.getAction())) {
             return;
         }
-        String text = intent.getStringExtra("text");
-        if (text == null || text.trim().isEmpty()) {
+        String text = clean(intent.getStringExtra("text"), MAX_TEXT);
+        if (text.isEmpty()) {
             return;
         }
-        String profile = intent.getStringExtra("profile");
+        String profile = clean(intent.getStringExtra("profile"), MAX_PROFILE);
         int requested = intent.getIntExtra("ms", MIN_MS);
         long duration = Math.min(Math.max(requested, MIN_MS), MAX_MS);
         long seq = intent.getLongExtra("seq", 0L);
@@ -171,6 +174,14 @@ public final class ToastReceiver extends BroadcastReceiver {
         } catch (Throwable ignored) {
             return true;
         }
+    }
+
+    private static String clean(String value, int limit) {
+        if (value == null) {
+            return "";
+        }
+        String flat = value.replace('\r', ' ').replace('\n', ' ').trim();
+        return flat.length() <= limit ? flat : flat.substring(0, limit);
     }
 
     private static int accentFor(String profile) {
@@ -350,40 +361,40 @@ public final class ToastReceiver extends BroadcastReceiver {
         boolean attach(boolean animate) {
             try {
                 manager.addView(view, params(context));
+                Log.i(TAG, "added type=" + WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
+                if (!animate) {
+                    return true;
+                }
+                view.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                view.getViewTreeObserver().addOnPreDrawListener(
+                        new ViewTreeObserver.OnPreDrawListener() {
+                            @Override
+                            public boolean onPreDraw() {
+                                view.getViewTreeObserver().removeOnPreDrawListener(this);
+                                Log.i(TAG, "drawn " + view.getWidth() + "x" + view.getHeight()
+                                        + " visible=" + view.isShown());
+                                if (view.isAttachedToWindow()) {
+                                    view.animate()
+                                            .alpha(1f)
+                                            .setDuration(FADE_IN_MS)
+                                            .setInterpolator(new DecelerateInterpolator(1.5f))
+                                            .withEndAction(new Runnable() {
+                                                @Override
+                                                public void run() {
+                                                    view.setLayerType(View.LAYER_TYPE_NONE, null);
+                                                }
+                                            })
+                                            .start();
+                                }
+                                return true;
+                            }
+                        });
+                return true;
             } catch (Throwable error) {
-                Log.e(TAG, "addView failed", error);
+                Log.e(TAG, "attach failed", error);
                 drop();
                 return false;
             }
-            Log.i(TAG, "added type=" + WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
-            if (!animate) {
-                return true;
-            }
-            view.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-            view.getViewTreeObserver().addOnPreDrawListener(
-                    new ViewTreeObserver.OnPreDrawListener() {
-                        @Override
-                        public boolean onPreDraw() {
-                            view.getViewTreeObserver().removeOnPreDrawListener(this);
-                            Log.i(TAG, "drawn " + view.getWidth() + "x" + view.getHeight()
-                                    + " visible=" + view.isShown());
-                            if (view.isAttachedToWindow()) {
-                                view.animate()
-                                        .alpha(1f)
-                                        .setDuration(FADE_IN_MS)
-                                        .setInterpolator(new DecelerateInterpolator(1.5f))
-                                        .withEndAction(new Runnable() {
-                                            @Override
-                                            public void run() {
-                                                view.setLayerType(View.LAYER_TYPE_NONE, null);
-                                            }
-                                        })
-                                        .start();
-                            }
-                            return true;
-                        }
-                    });
-            return true;
         }
 
         void hideAfter(long duration) {
