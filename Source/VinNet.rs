@@ -45,7 +45,10 @@ enum Backend {
 #[derive(Clone, Copy)]
 enum Kind {
     Qdisc,
-    Switch(Backend, &'static [(&'static str, &'static str, &'static str)]),
+    Switch(
+        Backend,
+        &'static [(&'static str, &'static str, &'static str)],
+    ),
     SysctlValue(&'static [&'static str]),
     IpReach,
     LowLatency,
@@ -222,7 +225,10 @@ fn read_json_string(bytes: &[u8], start: usize) -> (String, usize) {
             }
             b'"' => {
                 if chunk == start + 1 {
-                    return (String::from_utf8_lossy(&bytes[chunk..i]).into_owned(), i + 1);
+                    return (
+                        String::from_utf8_lossy(&bytes[chunk..i]).into_owned(),
+                        i + 1,
+                    );
                 }
                 if i > chunk {
                     push_utf8_lossy(&mut value, &bytes[chunk..i]);
@@ -346,9 +352,7 @@ impl Drop for LogLock {
 }
 
 fn log_key(line: &str) -> &str {
-    line.find("] ")
-        .map(|at| &line[at + 2..])
-        .unwrap_or(line)
+    line.find("] ").map(|at| &line[at + 2..]).unwrap_or(line)
 }
 
 struct LogIndex {
@@ -453,7 +457,10 @@ impl Store {
     fn with_prefs<T>(&self, read: impl FnOnce(&PrefCache) -> T) -> T {
         let path = self.path(PREF_FILE);
         let current = file_stamp(&path);
-        let mut guard = self.pref_cache.lock().unwrap_or_else(|err| err.into_inner());
+        let mut guard = self
+            .pref_cache
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         if !guard.valid || guard.stamp != current {
             let (stamp, map) = match File::open(&path) {
                 Ok(mut file) => {
@@ -491,7 +498,10 @@ impl Store {
         let ok = atomic_write(&path, serialize_flat(map).as_bytes());
         if ok && name == PREF_FILE {
             let stamp = file_stamp(&path);
-            let mut guard = self.pref_cache.lock().unwrap_or_else(|err| err.into_inner());
+            let mut guard = self
+                .pref_cache
+                .lock()
+                .unwrap_or_else(|err| err.into_inner());
             guard.update(stamp, map.clone());
         }
         ok
@@ -1209,7 +1219,14 @@ fn low_latency_live() -> Option<String> {
         return None;
     }
     let mask = low_latency_mask(&String::from_utf8_lossy(&output.stdout))?;
-    Some(if mask % 4 == 2 || mask % 4 == 3 { "ON" } else { "OFF" }.to_string())
+    Some(
+        if mask % 4 == 2 || mask % 4 == 3 {
+            "ON"
+        } else {
+            "OFF"
+        }
+        .to_string(),
+    )
 }
 
 fn tc_bin() -> Option<&'static str> {
@@ -1398,10 +1415,7 @@ fn egress_lines(text: &str) -> Vec<(String, String)> {
 }
 
 fn qdisc_kind(lines: &[(String, String)]) -> String {
-    let kids: Vec<&(String, String)> = lines
-        .iter()
-        .filter(|(_, place)| place != "root")
-        .collect();
+    let kids: Vec<&(String, String)> = lines.iter().filter(|(_, place)| place != "root").collect();
     if !kids.is_empty() {
         let first = &kids[0].0;
         return if kids.iter().all(|(kind, _)| kind == first) {
@@ -1441,7 +1455,9 @@ fn qdisc_apply_interface(iface: &str, spec: &str) -> Result<(), String> {
         .unwrap_or_default();
     let lossy = lines.iter().any(|(_, place)| place == "lossy");
     if !kids.is_empty() || lossy {
-        if kids.is_empty() && root_kind == "mq" && tc_replace(&["replace", "dev", iface, "root", "mq"])
+        if kids.is_empty()
+            && root_kind == "mq"
+            && tc_replace(&["replace", "dev", iface, "root", "mq"])
         {
             if let Some(output) = tc(&["show", "dev", iface]) {
                 lines = egress_lines(&String::from_utf8_lossy(&output.stdout));
@@ -1684,7 +1700,10 @@ fn capture_prior(id: &str) -> Option<Prior> {
 }
 
 fn apply_tweak(store: &Store, id: &str, value: &str, target: &str) -> Result<(), String> {
-    match find_tweak(id).ok_or_else(|| "unknown tweak".to_string())?.kind {
+    match find_tweak(id)
+        .ok_or_else(|| "unknown tweak".to_string())?
+        .kind
+    {
         Kind::Qdisc => apply_qdisc(store, value, target),
         Kind::Switch(backend, entries) => write_switch(backend, entries, value),
         Kind::SysctlValue(keys) => {
@@ -1750,8 +1769,10 @@ fn baseline_path(store: &Store) -> PathBuf {
 }
 
 fn has_baseline_id(text: &str, id: &str) -> bool {
-    text.lines()
-        .any(|line| line.strip_prefix(id).is_some_and(|rest| rest.starts_with('|')))
+    text.lines().any(|line| {
+        line.strip_prefix(id)
+            .is_some_and(|rest| rest.starts_with('|'))
+    })
 }
 
 fn record_baseline(store: &Store, id: &str, prior: &Prior) {
@@ -2033,7 +2054,6 @@ fn quiet_overlay_notification() {
         return;
     };
     let child = match Command::new("/system/bin/app_process")
-        .arg("-XX:TieredStopAtLevel=1")
         .arg("/system/bin")
         .arg("org.VinNet.Toast.Quiet")
         .env("CLASSPATH", apk)
@@ -2224,8 +2244,10 @@ impl Engine {
                     }
                     None => {
                         retry_at = Instant::now() + RETRY_LOGCAT;
-                        self.store
-                            .log("Error", "foreground detector | logcat unavailable, retrying");
+                        self.store.log(
+                            "Error",
+                            "foreground detector | logcat unavailable, retrying",
+                        );
                     }
                 }
             }
@@ -2252,7 +2274,8 @@ impl Engine {
                         wait = wait.min(until_resolve);
                     }
                     if let Some(pending) = &self.pending {
-                        let until_commit = pending.deadline.saturating_duration_since(Instant::now());
+                        let until_commit =
+                            pending.deadline.saturating_duration_since(Instant::now());
                         wait = wait.min(until_commit);
                     }
                 }
@@ -2466,8 +2489,7 @@ impl Engine {
                     );
                 }
                 None => {
-                    let cleared =
-                        self.runtime.profile.is_some() || self.runtime.package.is_some();
+                    let cleared = self.runtime.profile.is_some() || self.runtime.package.is_some();
                     self.runtime.profile = None;
                     self.runtime.package = None;
                     if !reverted && cleared {
@@ -3090,7 +3112,16 @@ fn cmd_probe_qdisc() {
         return;
     }
     for key in [
-        "pfifo_fast", "fq_codel", "cake", "fq", "sfq", "codel", "pie", "fq_pie", "hhf", "sfb",
+        "pfifo_fast",
+        "fq_codel",
+        "cake",
+        "fq",
+        "sfq",
+        "codel",
+        "pie",
+        "fq_pie",
+        "hhf",
+        "sfb",
     ] {
         if tc_replace(&["replace", "dev", "lo", "root", key]) {
             println!("{}", key);
@@ -3131,7 +3162,11 @@ fn cmd_setting(store: &Store, name: &str, args: &[String]) {
                 std::process::exit(1);
             }
             let buffer = plain_pref_or(store, "LogBuffer", "32k");
-            store.compact_log(log_buffer_cap(Some(buffer.as_str())), level_rank(level), true);
+            store.compact_log(
+                log_buffer_cap(Some(buffer.as_str())),
+                level_rank(level),
+                true,
+            );
             store.log("Info", &format!("settings | log level {}", level));
         }
         ("log_buffer", None) => println!("{}", plain_pref_or(store, "LogBuffer", "32k")),
@@ -3203,7 +3238,9 @@ fn cmd_export_log(store: &Store) {
 
 fn cmd_log_append(store: &Store, args: &[String]) {
     for line in args {
-        let (level, rest) = line.split_once(' ').unwrap_or((line.as_str(), line.as_str()));
+        let (level, rest) = line
+            .split_once(' ')
+            .unwrap_or((line.as_str(), line.as_str()));
         let (tag, message) = rest.split_once(": ").unwrap_or((rest, rest));
         store.log(level, &format!("{}: {}", tag, message));
     }
@@ -3234,12 +3271,17 @@ fn cmd_save(store: &Store, args: &[String]) {
         std::process::exit(1);
     }
     let active = load_runtime(store).profile.unwrap_or_default();
-    let class = find_tweak(id).map(|tweak| tweak.class.as_str()).unwrap_or("");
+    let class = find_tweak(id)
+        .map(|tweak| tweak.class.as_str())
+        .unwrap_or("");
     if !active.is_empty() && active == class {
         if let Err(error) = apply_tweak(store, id, value, target) {
             store.log(
                 "Error",
-                &format!("{} | {} saved, immediate apply failed: {}", id, value, error),
+                &format!(
+                    "{} | {} saved, immediate apply failed: {}",
+                    id, value, error
+                ),
             );
         }
     } else {
@@ -3249,7 +3291,11 @@ fn cmd_save(store: &Store, args: &[String]) {
                 "{} | {} saved, {} inactive",
                 id,
                 value,
-                if class.is_empty() { "no profile" } else { class }
+                if class.is_empty() {
+                    "no profile"
+                } else {
+                    class
+                }
             ),
         );
     }
@@ -3290,7 +3336,10 @@ fn cmd_apply(store: &Store, args: &[String]) {
     ) || verify_tweak(id, value);
     if !verified {
         let live = live_state(id).unwrap_or_else(|| "unreadable".to_string());
-        store.log("Error", &format!("{} | {} not verified (live {})", id, value, live));
+        store.log(
+            "Error",
+            &format!("{} | {} not verified (live {})", id, value, live),
+        );
         println!("FAIL:system reports {} instead of {}", live, value);
         std::process::exit(1);
     }
@@ -3319,8 +3368,14 @@ fn cmd_boot_state(store: &Store) {
     println!("STATE:applied={}", runtime.applied.len());
     println!("SETTING:language={}", plain_pref(store, "Language"));
     println!("SETTING:theme={}", plain_pref(store, "Theme"));
-    println!("SETTING:log_level={}", plain_pref_or(store, "LogLevel", "Error"));
-    println!("SETTING:log_buffer={}", plain_pref_or(store, "LogBuffer", "32k"));
+    println!(
+        "SETTING:log_level={}",
+        plain_pref_or(store, "LogLevel", "Error")
+    );
+    println!(
+        "SETTING:log_buffer={}",
+        plain_pref_or(store, "LogBuffer", "32k")
+    );
     cmd_bootstrap(store);
     for (iface, disc) in qdisc_list() {
         println!("QDISC:{} {}", iface, disc);
@@ -3407,14 +3462,20 @@ fn diagnose(store: &Store) {
     store.log("Info", &format!("diagnose | module={}", version));
     for binary in ["ping", "awk", "tc", "resetprop"] {
         match which(binary) {
-            Some(path) => store.log("Debug", &format!("diagnose | {} found at {}", binary, path.display())),
+            Some(path) => store.log(
+                "Debug",
+                &format!("diagnose | {} found at {}", binary, path.display()),
+            ),
             None => store.log("Error", &format!("diagnose | {} MISSING", binary)),
         }
     }
     let probe = store.dir.join(".WriteProbe");
     if fs::write(&probe, b"").is_ok() {
         let _ = fs::remove_file(&probe);
-        store.log("Debug", &format!("diagnose | {} writable", store.dir.display()));
+        store.log(
+            "Debug",
+            &format!("diagnose | {} writable", store.dir.display()),
+        );
     } else {
         store.log(
             "Error",
@@ -3747,7 +3808,16 @@ PING 1.1.1.1 (1.1.1.1) 56(84) bytes of data.
 
     #[test]
     fn interface_filter_matches_the_allowlist() {
-        for name in ["lo", "rmnet_ctl", "ap0", "wlan0bss0", "v4-wlan0", "dummy0", "usb0", "xyz"] {
+        for name in [
+            "lo",
+            "rmnet_ctl",
+            "ap0",
+            "wlan0bss0",
+            "v4-wlan0",
+            "dummy0",
+            "usb0",
+            "xyz",
+        ] {
             assert!(!interface_eligible(name), "{}", name);
         }
         for name in ["wlan0", "rmnet_data0", "ccmni0", "eth0", "gprs", "enp0s2"] {
@@ -3781,7 +3851,9 @@ qdisc fq 0: parent abc
         assert_eq!(qdisc_kind(&root), "fq_codel");
         let uniform = egress_lines("qdisc mq 0: root\nqdisc fq_codel 0: parent 1:1\n");
         assert_eq!(qdisc_kind(&uniform), "fq_codel");
-        let mixed = egress_lines("qdisc mq 0: root\nqdisc fq_codel 0: parent 1:1\nqdisc sfq 0: parent 1:2\n");
+        let mixed = egress_lines(
+            "qdisc mq 0: root\nqdisc fq_codel 0: parent 1:1\nqdisc sfq 0: parent 1:2\n",
+        );
         assert_eq!(qdisc_kind(&mixed), "custom");
         assert_eq!(qdisc_kind(&[]), "none");
     }
