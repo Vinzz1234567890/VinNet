@@ -9,7 +9,8 @@ FOCUS_X, FOCUS_Y = 0.45, 0.38
 SIZE = 192
 SUPERSAMPLE = 4
 
-source = Image.open(sys.argv[1]).convert("RGBA")
+with Image.open(sys.argv[1]) as handle:
+    source = handle.convert("RGBA")
 output = sys.argv[2]
 width, height = source.size
 
