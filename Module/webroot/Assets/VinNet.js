@@ -590,22 +590,33 @@ function FetchMonitor() {
     return MonitorRequest;
 }
 
+let MonitorWarm = false;
+
 async function SampleMonitor() {
     let Raw = '';
-    try {
-        Raw = await exec(`rm -f ${Core}/.UIHidden; touch ${Core}/Daemon.pid; cat ${Core}/Data.json 2>/dev/null; echo '#PID'; cat ${Core}/Daemon.pid 2>/dev/null; true`, true, 5000);
-    } catch (Err) { Log('Monitor', `read | ${Err || 'failed'}`); }
-    LastSampleAt = performance.now();
-    const Split = Raw.lastIndexOf('#PID');
-    const JsonRaw = (Split === -1 ? Raw : Raw.slice(0, Split)).trim();
-    const PidRaw = Split === -1 ? '' : Raw.slice(Split + 4).trim();
     let Cached = null;
-    if (JsonRaw) {
-        try { Cached = JSON.parse(JsonRaw); }
-        catch (Err) { Log('Monitor', `${Err || 'parse failed'}`); }
+    let PidRaw = '';
+    let Fresh = false;
+    const Attempts = MonitorWarm ? 1 : 5;
+    for (let Attempt = 0; Attempt < Attempts; Attempt++) {
+        try {
+            Raw = await exec(`rm -f ${Core}/.UIHidden; touch ${Core}/Daemon.pid; cat ${Core}/Data.json 2>/dev/null; echo '#PID'; cat ${Core}/Daemon.pid 2>/dev/null; true`, true, 5000);
+        } catch (Err) { Log('Monitor', `read | ${Err || 'failed'}`); }
+        const Split = Raw.lastIndexOf('#PID');
+        const JsonRaw = (Split === -1 ? Raw : Raw.slice(0, Split)).trim();
+        PidRaw = Split === -1 ? '' : Raw.slice(Split + 4).trim();
+        Cached = null;
+        if (JsonRaw) {
+            try { Cached = JSON.parse(JsonRaw); }
+            catch (Err) { Log('Monitor', `${Err || 'parse failed'}`); }
+        }
+        const Age = Cached && Cached.Timestamp ? Date.now() / 1000 - Cached.Timestamp : null;
+        Fresh = Age != null && Age >= 0 && Age <= 30;
+        if (Fresh) break;
+        await Sleep(200);
     }
-    const Age = Cached && Cached.Timestamp ? Date.now() / 1000 - Cached.Timestamp : null;
-    const Fresh = Age != null && Age >= 0 && Age <= 30;
+    MonitorWarm = true;
+    LastSampleAt = performance.now();
     SetProcessPID(Fresh ? PidRaw : '');
     if (Cached && Cached.Latency != null && Fresh) {
         MonitorUnusable = false;
@@ -1648,7 +1659,6 @@ function SyncAppProfile(Row, Choice) {
         const Match = Opt.dataset.profile === Active;
         Opt.classList.toggle('AppProfileActive', Match);
         Opt.setAttribute('aria-checked', Match ? 'true' : 'false');
-        Opt.tabIndex = Match ? 0 : -1;
     }
 }
 
@@ -2135,6 +2145,7 @@ function SetupEventListeners() {
 
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
+            MonitorWarm = false;
             StopLiveTicker();
             FlushLog();
             exec(`touch ${Core}/.UIHidden; true`, true).catch(() => { });
