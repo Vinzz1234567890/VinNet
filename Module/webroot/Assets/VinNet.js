@@ -260,18 +260,7 @@ function RenderPages() {
 }
 
 const PageSlideMs = 400;
-let PageSlideTimer = 0, PageWorkTimer = 0;
-
-function SlidePages(From, To) {
-    const Children = PagesElement.children;
-    if (Children[From]) Children[From].dataset.slide = '';
-    if (Children[To]) Children[To].dataset.slide = '';
-    clearTimeout(PageSlideTimer);
-    PageSlideTimer = setTimeout(() => {
-        PageSlideTimer = 0;
-        for (const Child of PagesElement.children) delete Child.dataset.slide;
-    }, PageSlideMs + 20);
-}
+let PageWorkTimer = 0;
 
 function DeferPageWork(ID, Run) {
     clearTimeout(PageWorkTimer);
@@ -344,9 +333,7 @@ function SyncNavigation(ID) {
 function SetActivePage(ID) {
     const Index = PageList.indexOf(ID);
     if (Index === -1 || ID === CurrentPageID) return;
-    const PreviousIndex = CurrentPageIndex;
     CurrentPageID = ID; CurrentPageIndex = Index;
-    SlidePages(PreviousIndex, Index);
     RenderPages();
     SyncPageAttributes();
     SyncNavigation(ID);
@@ -393,7 +380,6 @@ function BeginGesture(X, Y, Kind, PointerID) {
     GestureKind = Kind; GesturePointerID = PointerID;
     GestureStartX = X; GestureStartY = Y;
     Dragging = true;
-    PagesElement.classList.add('Dragging');
     RenderPages();
 }
 
@@ -414,6 +400,7 @@ function MoveGesture(X, Y, Event, OnAxisLock) {
         }
         GestureAxis = 'x';
         GestureStartX = X;
+        PagesElement.classList.add('Dragging');
         if (OnAxisLock) try { OnAxisLock(); } catch { }
     }
     if (GestureAxis !== 'x') return;
@@ -597,7 +584,7 @@ async function SampleMonitor() {
     let Cached = null;
     let PidRaw = '';
     let Fresh = false;
-    const Attempts = MonitorWarm ? 1 : 5;
+    const Attempts = MonitorWarm || typeof window.ksu?.exec !== 'function' ? 1 : 5;
     for (let Attempt = 0; Attempt < Attempts; Attempt++) {
         try {
             Raw = await exec(`rm -f ${Core}/.UIHidden; touch ${Core}/Daemon.pid; cat ${Core}/Data.json 2>/dev/null; echo '#PID'; cat ${Core}/Daemon.pid 2>/dev/null; true`, true, 5000);
@@ -2159,6 +2146,7 @@ function SetupEventListeners() {
 }
 
 function InitLayout() {
+    EnsureProcessOverlay();
     RenderRows('MonitorRows', [['Latency', 'Latency'], ['Jitter', 'Jitter'], ['Loss', 'Loss']]);
     RenderRows('EnvironmentRows', [...Environment, ['Root', 'Root'], ['Vendor', 'Vendor']]);
     RenderRows('MetadataRows', [...Metadata, ['MetadataVersion', 'Version']]);
