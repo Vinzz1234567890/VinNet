@@ -95,11 +95,14 @@ function FlushLog() {
     if (LogFlushTimer) { clearTimeout(LogFlushTimer); LogFlushTimer = null; }
     if (LogFlushing || !LogLevel) return;
     const Max = LogLevels.indexOf(LogLevel);
-    const Lines = LogQueue.filter(([Rank]) => Rank <= Max).slice(-40).map(([, Line]) => `'${Line.replace(/'/g, "'\\''")}'`);
+    const Pending = LogQueue.filter(([Rank]) => Rank <= Max).slice(-40);
+    const Lines = Pending.map(([, Line]) => `'${Line.replace(/'/g, "'\\''")}'`);
     LogQueue = [];
     if (!Lines.length) return;
     LogFlushing = true;
-    exec(`sh ${Service} log ${Lines.join(' ')}`, true).catch(() => { }).finally(() => {
+    exec(`sh ${Service} log ${Lines.join(' ')}`, true).catch(() => {
+        LogQueue = Pending.concat(LogQueue).slice(-80);
+    }).finally(() => {
         LogFlushing = false;
         if (LogQueue.length) ScheduleFlush();
     });
@@ -550,6 +553,7 @@ function SetProcessPID(PID) {
 
 let LastMonitor = { Latency: null, Jitter: null, Loss: null };
 let LastSampleAt = 0;
+let LastBeatAt = 0;
 let MonitorUnusable = false;
 
 function SetMonitorValue(ID, Value, Color, Unit = ' ms') {
@@ -604,7 +608,8 @@ async function SampleMonitor() {
     }
     MonitorWarm = true;
     LastSampleAt = performance.now();
-    SetProcessPID(Fresh ? PidRaw : '');
+    LastBeatAt = LastSampleAt;
+    SetProcessPID(PidRaw);
     if (Cached && Cached.Latency != null && Fresh) {
         MonitorUnusable = false;
         ApplyMonitor(Cached);
@@ -618,9 +623,20 @@ async function SampleMonitor() {
 }
 
 let LiveTickInterval = null;
+function Beat() {
+    if (LastBeatAt && performance.now() - LastBeatAt < 3000) return;
+    LastBeatAt = performance.now();
+    exec(`rm -f ${Core}/.UIHidden; touch ${Core}/Daemon.pid; cat ${Core}/Daemon.pid 2>/dev/null; true`, true, 5000)
+        .then(Raw => SetProcessPID(String(Raw || '').trim()))
+        .catch(Err => Log('ProcessID', `beat | ${Err || 'failed'}`));
+}
 function LiveTick() {
-    if (CurrentPageID === 'Dashboard' && !(LastSampleAt && performance.now() - LastSampleAt < 3000)) {
-        FetchMonitor().catch(Err => Log('Monitor', `tick | ${Err || 'failed'}`));
+    if (CurrentPageID === 'Dashboard') {
+        if (!(LastSampleAt && performance.now() - LastSampleAt < 3000)) {
+            FetchMonitor().catch(Err => Log('Monitor', `tick | ${Err || 'failed'}`));
+        }
+    } else {
+        Beat();
     }
     if (SelectDirty.size) {
         const IDs = [...SelectDirty];
@@ -2138,6 +2154,7 @@ function SetupEventListeners() {
             exec(`touch ${Core}/.UIHidden; true`, true).catch(() => { });
         }
         else {
+            exec(`rm -f ${Core}/.UIHidden; true`, true).catch(() => { });
             StartLiveTicker();
             LiveTick();
             if (CurrentPageID === 'Profiles') LoadProfiles().catch(Err => Log('Apps', `refresh | ${Err || 'failed'}`));
