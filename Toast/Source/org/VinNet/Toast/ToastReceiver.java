@@ -25,6 +25,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.WindowManager;
+import android.view.animation.AccelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -36,8 +37,8 @@ public final class ToastReceiver extends BroadcastReceiver {
     public static final String ACTION_SHOW = "org.VinNet.Toast.SHOW";
     private static final String TAG = "VinNetToast";
 
-    private static final int FADE_IN_MS = 200;
-    private static final int FADE_OUT_MS = 150;
+    private static final int FADE_IN_MS = 260;
+    private static final int FADE_OUT_MS = 220;
 
     private static final int MIN_MS = 3000;
     private static final int MAX_MS = 8000;
@@ -52,6 +53,7 @@ public final class ToastReceiver extends BroadcastReceiver {
     private static final float BANNER_FOCUS_Y = 0.38f;
 
     private static Shown sShown;
+    private static long sLastSeq;
 
     private static Bitmap sBanner;
 
@@ -70,6 +72,14 @@ public final class ToastReceiver extends BroadcastReceiver {
         String profile = intent.getStringExtra("profile");
         int requested = intent.getIntExtra("ms", MIN_MS);
         long duration = Math.min(Math.max(requested, MIN_MS), MAX_MS);
+        long seq = intent.getLongExtra("seq", 0L);
+        if (seq != 0L) {
+            if (seq <= sLastSeq) {
+                Log.i(TAG, "stale seq=" + seq + " last=" + sLastSeq);
+                return;
+            }
+            sLastSeq = seq;
+        }
         Log.i(TAG, "show ms=" + duration + " profile=" + profile + " text=" + text);
         show(context.getApplicationContext(), text, profile, duration, goAsync());
     }
@@ -81,38 +91,28 @@ public final class ToastReceiver extends BroadcastReceiver {
             pending.finish();
             return;
         }
+        boolean animate = animationsEnabled(context);
+        if (sShown != null && sShown.matches(text, profile)) {
+            sShown.refresh(duration, animate);
+            pending.finish();
+            return;
+        }
         if (sShown != null) {
             sShown.drop();
         }
 
-        boolean animate = animationsEnabled(context);
         int accent = accentFor(profile);
         Avatar avatar = new Avatar(context, banner(context), accent);
         View view = buildView(context, text, accent, avatar);
         view.setAlpha(animate ? 0f : 1f);
-        if (animate) {
-            view.setScaleX(0.94f);
-            view.setScaleY(0.94f);
-            view.setTranslationY(dp(context, 6));
-        }
 
-        Shown shown = new Shown(context, manager, view, avatar, pending);
+        Shown shown = new Shown(context, manager, view, avatar, pending, text, profile);
         sShown = shown;
-        if (!shown.attach()) {
+        if (!shown.attach(animate)) {
             return;
         }
-        if (animate) {
-            view.animate()
-                    .alpha(1f)
-                    .scaleX(1f)
-                    .scaleY(1f)
-                    .translationY(0f)
-                    .setDuration(FADE_IN_MS)
-                    .setInterpolator(new DecelerateInterpolator(1.6f))
-                    .start();
-        }
         avatar.drain(duration, animate);
-        shown.hideAfter(animate ? FADE_IN_MS + duration : duration);
+        shown.hideAfter(duration);
     }
 
     private static View buildView(Context context, String text, int accent, Avatar avatar) {
@@ -233,7 +233,7 @@ public final class ToastReceiver extends BroadcastReceiver {
                 return;
             }
             ring = ValueAnimator.ofFloat(1f, 0f);
-            ring.setDuration(duration);
+            ring.setDuration(Math.max(1L, duration - FADE_OUT_MS - FADE_IN_MS));
             ring.setStartDelay(FADE_IN_MS);
             ring.setInterpolator(new android.view.animation.LinearInterpolator());
             ring.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
@@ -311,19 +311,43 @@ public final class ToastReceiver extends BroadcastReceiver {
         private final View view;
         private final Avatar avatar;
         private final Handler handler = new Handler(Looper.getMainLooper());
+        private final String text;
+        private final String profile;
         private PendingResult pending;
         private Runnable hide;
 
         Shown(Context context, WindowManager manager, View view, Avatar avatar,
-                PendingResult pending) {
+                PendingResult pending, String text, String profile) {
             this.context = context;
             this.manager = manager;
             this.view = view;
             this.avatar = avatar;
             this.pending = pending;
+            this.text = text;
+            this.profile = profile == null ? "" : profile;
         }
 
-        boolean attach() {
+        boolean matches(String otherText, String otherProfile) {
+            return text.equals(otherText) && profile.equals(otherProfile == null ? "" : otherProfile);
+        }
+
+        void refresh(long duration, boolean animate) {
+            view.animate().cancel();
+            if (animate && view.getAlpha() < 1f) {
+                view.animate()
+                        .alpha(1f)
+                        .setDuration(FADE_IN_MS)
+                        .setInterpolator(new DecelerateInterpolator(1.5f))
+                        .start();
+            } else {
+                view.setAlpha(1f);
+            }
+            avatar.stop();
+            avatar.drain(duration, animate);
+            hideAfter(duration);
+        }
+
+        boolean attach(boolean animate) {
             try {
                 manager.addView(view, params(context));
             } catch (Throwable error) {
@@ -332,6 +356,10 @@ public final class ToastReceiver extends BroadcastReceiver {
                 return false;
             }
             Log.i(TAG, "added type=" + WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
+            if (!animate) {
+                return true;
+            }
+            view.setLayerType(View.LAYER_TYPE_HARDWARE, null);
             view.getViewTreeObserver().addOnPreDrawListener(
                     new ViewTreeObserver.OnPreDrawListener() {
                         @Override
@@ -339,13 +367,29 @@ public final class ToastReceiver extends BroadcastReceiver {
                             view.getViewTreeObserver().removeOnPreDrawListener(this);
                             Log.i(TAG, "drawn " + view.getWidth() + "x" + view.getHeight()
                                     + " visible=" + view.isShown());
+                            if (view.isAttachedToWindow()) {
+                                view.animate()
+                                        .alpha(1f)
+                                        .setDuration(FADE_IN_MS)
+                                        .setInterpolator(new DecelerateInterpolator(1.5f))
+                                        .withEndAction(new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                view.setLayerType(View.LAYER_TYPE_NONE, null);
+                                            }
+                                        })
+                                        .start();
+                            }
                             return true;
                         }
                     });
             return true;
         }
 
-        void hideAfter(long delayMs) {
+        void hideAfter(long duration) {
+            if (hide != null) {
+                handler.removeCallbacks(hide);
+            }
             hide = new Runnable() {
                 @Override
                 public void run() {
@@ -354,11 +398,11 @@ public final class ToastReceiver extends BroadcastReceiver {
                         drop();
                         return;
                     }
+                    view.setLayerType(View.LAYER_TYPE_HARDWARE, null);
                     view.animate()
                             .alpha(0f)
-                            .scaleX(0.98f)
-                            .scaleY(0.98f)
                             .setDuration(FADE_OUT_MS)
+                            .setInterpolator(new AccelerateInterpolator(1.5f))
                             .withEndAction(new Runnable() {
                                 @Override
                                 public void run() {
@@ -368,7 +412,7 @@ public final class ToastReceiver extends BroadcastReceiver {
                             .start();
                 }
             };
-            handler.postDelayed(hide, delayMs);
+            handler.postDelayed(hide, Math.max(0L, duration - FADE_OUT_MS));
         }
 
         void drop() {
