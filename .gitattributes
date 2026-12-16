@@ -1,4 +1,3 @@
-# Language detection: keep generated and binary artifacts out of the stats.
 Cargo.lock linguist-generated=true
 Build/** linguist-detectable=false
 Target/** linguist-detectable=false
