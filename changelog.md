@@ -2,7 +2,92 @@
 
 ---
 
-## v1.2.7-Gusgam - 2026-11-20 - Latest
+## v1.2.8-Griad - 2026-11-27 - Latest
+
+<img src="https://raw.githubusercontent.com/Vinzz1234567890/VinNet/Pre-release/Module/webroot/Assets/VinNetBanner2.webp" alt="VinNet 1.2.8 banner" width="100%" />
+
+> [!WARNING]
+> Clean install is required.
+
+### ✨Added
+
+- Profiles page. Fifth navigation destination.
+- Per-application profiles. Options are None, Gaming, and Multitasking.
+- Application list with search.
+- User and System app filters.
+- App rows with icons from the manager bridge.
+- App list fallback to `pm list packages`.
+- Chunked app rendering. List cache lasts 60 seconds.
+- Transient packages are not profile targets. They show Unsupported.
+- Language setting. English and Indonesian.
+- Indonesian translation. 84 strings.
+- Device language auto-detection. Saved choice wins.
+- Native daemon binaries. arm64-v8a (542 KB) and armeabi-v7a (397 KB).
+- `VinNetToast.apk` (58 KB). Overlay toast app for profile changes.
+- Profile toast lasts 3 seconds.
+- Duplicate profile toasts refresh. They do not stack.
+- Foreground detection from logcat events.
+- Current app resolution from `dumpsys` fallback.
+- Three-second settle delay before profile commits.
+- Profile engine runs in the daemon. The Web UI only assigns profiles.
+- Loss percentage. Calculated over the last 20 ping samples.
+- `Baseline.state`. Records the first prior value per tweak.
+- `Runtime.state`. Records applied profile tweaks. Enables recovery and revert.
+- Daemon restarts after a panic.
+- Process status dot on the Dashboard overlay.
+- `Optimize NetDev` backlog select. Values are 1000, 2000, 4000, 8000, and 10000.
+- `Optimize NetDev` budget select. Values are 300+2000, 600+4000, and 1200+8000.
+- New CLI subcommands. `boot-state`, `profile`, `language`, and `save`.
+- `LICENSE` included in the module zip. SVG symbols added for Profiles, Theme, and Language.
+
+### 🔄️Changed
+
+- Module version to 1.2.8-Griad. Version code to 20261127.
+- `update.json` bumped to match.
+- Web UI icon and banner switched to Banner2. Banner2 asset replaced. Web assets moved to `Assets/`.
+- `service.sh` is now an ABI wrapper. It executes the native binary.
+- No-argument `service.sh` runs the binary `boot` command.
+- Tweak changes save intent. The daemon applies them only while the matching profile is active.
+- Per-interface QDISC still applies immediately.
+- Profile tweaks revert on app exit and screen off.
+- Profile applies verify live state. Reverts verify restored state.
+- Preferences stored in `Preference.json`.
+- Dashboard files consolidated into `Data.json`.
+- PID stored in `Daemon.pid`.
+- Monitor pings `1.1.1.1` only.
+- Web UI loads boot state in one `boot-state` call.
+- Root shell calls run through one serial queue.
+- Log flush runs every 2 seconds. Max 40 lines per flush. Failed flush keeps last 80 lines.
+- Banners 2 to 5 load lazy and staggered.
+- Installer falls back to `getprop` when `resetprop` fails.
+- Installer verifies the daemon binary, `service.sh`, and toast APK.
+- Installer aborts on unsupported ABI.
+- Installer installs the toast APK via `pm`.
+- Installer requests overlay permission and attempts battery whitelist. Failures warn instead of aborting.
+- Uninstall waits for boot completion. It stops the daemon and uninstalls the toast package.
+- WCNSS enables 5 GHz channel bonding. VHT width and MCS set to 2.
+
+### 🔧Fixed
+
+- Root calls could hang forever. They now time out after 20 seconds.
+- Timed-out root callbacks leaked. They are retired. Late callbacks cannot settle twice.
+- Uninstall cleanup could race the running daemon. It now waits, stops the daemon, and reverts applied tweaks.
+- First monitor read could run before the daemon wrote data. Sampling retries five times.
+
+### 🔥Deleted
+
+- Persistent Tweaks setting and Settings card.
+- `persistent` and `restore` CLI subcommands.
+- Reset warnings on tweak cards.
+- Direct settings commands in the Web UI.
+- Hardcoded Settings select items in `index.html`.
+- Global settings cleanup in `uninstall.sh`.
+- Single-toggle `Optimize NetDev`.
+- Persistent and Chevron SVG symbols.
+
+---
+
+## v1.2.7-Gusgam - 2026-11-20
 
 ### ✨Added
 - Theme setting. Options: Material and MiuiX. Default is Material.
