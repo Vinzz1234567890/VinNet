@@ -1,0 +1,10 @@
+# Language detection: keep generated and binary artifacts out of the stats.
+Cargo.lock linguist-generated=true
+Build/** linguist-detectable=false
+Target/** linguist-detectable=false
+Module/Binaries/** linguist-detectable=false binary
+Module/Toast/*.apk linguist-detectable=false binary
+Toast/.classpath linguist-detectable=false
+Toast/.project linguist-detectable=false
+*.webp binary linguist-detectable=false
+*.woff2 binary linguist-detectable=false
