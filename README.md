@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="webroot/Assets/VinNetBanner2.webp" alt="VinNet banner" width="100%" />
+<img src="Module/webroot/Assets/VinNetBanner2.webp" alt="VinNet banner" width="100%" />
 
 <br />
 <br />
@@ -19,6 +19,7 @@
   <kbd><a href="#overview">Overview</a></kbd>&nbsp;
   <kbd><a href="#why-this-exists">Why</a></kbd>&nbsp;
   <kbd><a href="#tweaks">Tweaks</a></kbd>&nbsp;
+  <kbd><a href="#profiles">Profiles</a></kbd>&nbsp;
   <kbd><a href="#install">Install</a></kbd>&nbsp;
   <kbd><a href="#diagnostics">Diagnostics</a></kbd>&nbsp;
   <kbd><a href="#faq">FAQ</a></kbd>&nbsp;
@@ -31,30 +32,32 @@
 
 ## Overview
 
-VinNet tunes the knobs Android and the kernel already expose. No VPN. No proxy. No made-up "gaming mode". Just AOSP and kernel parameters, tested on device and checked after every apply.
+VinNet tunes the knobs Android and the kernel already expose. No VPN. No proxy. No made-up "gaming mode". Just AOSP and kernel parameters, tested on device and checked live.
 
-- **Receipts, not vibes.** Live state gets re-read after every apply.
+- **Receipts, not vibes.** Live state gets re-read after every apply. Unverified means logged error, not a green checkmark.
 - **Tested, not copy-pasted.** Every tweak was checked for a real effect. Placebo is not the business model.
-- **Self-starting daemon.** The Web UI checks it. If dead, it restarts. No babysitting.
+- **Daemon with manners.** It applies saved tweaks by foreground app, shows a toast, and reverts clean on exit. No babysitting.
 
 ## Why this exists
 
 Most "network optimizer" modules are fan fiction with root access. Scripts from a forum dumpster. Random sysctls from 2014. Commands that never existed. Then a green "Enabled" badge doing its best impersonation of truth. Absolutely cooked.
 
-| Mid modules                         | VinNet                                          |
-| :---------------------------------- | :---------------------------------------------- |
-| Copied scripts, zero tests          | AOSP/kernel knobs, each tested                  |
-| Apply once, pray, done              | Apply, re-read live state, report               |
-| "Enabled" when the tweak is dead    | Unsupported = disabled. Unknown = indeterminate |
-| One path for every phone. L take    | Per-interface QDISC, kernel probe, per-queue    |
-| Reboot nukes it. Nobody cares       | Saved intent is restored after boot             |
-| No logs. Just vibes and screenshots | One log with reasons                            |
+1,015 lines of shell scripting. Retired. Replaced by a 19-line wrapper and a Rust daemon.
+
+| Mid modules                         | VinNet                                                |
+| :---------------------------------- | :---------------------------------------------------- |
+| Copied scripts, zero tests          | AOSP/kernel knobs, each tested                        |
+| Apply once, pray, done              | Save intent. Daemon applies by app, verifies, reverts |
+| "Enabled" when the tweak is dead    | Unsupported = disabled. Unknown = indeterminate       |
+| One path for every phone. L take    | Per-interface QDISC, per-queue, per-ABI binaries      |
+| System resets it. Nobody notices    | Prior state captured. Revert gets verified too        |
+| No logs. Just vibes and screenshots | One log with reasons                                  |
 
 If your module has never once told you something failed, it is not optimized. It is quiet and delulu.
 
 ## Tweaks
 
-Eight tweaks. Tested. Zero decorative junk.
+Eight cards. Tested. Zero decorative junk.
 
 | Tweak                                           | Group        | What it does                                     |
 | :---------------------------------------------- | :----------- | :----------------------------------------------- |
@@ -64,18 +67,30 @@ Eight tweaks. Tested. Zero decorative junk.
 | Network Avoid Bad Wi-Fi + Mobile Data Always ON | Gaming       | Keeps Wi-Fi, stops cellular cutting in           |
 | BLE Scan Always Enabled                         | Gaming       | Fewer jitter spikes on 2.4 GHz                   |
 | Wi-Fi Scan Throttle                             | Gaming       | Less scanning, less jitter, more battery         |
-| Optimize NetDev                                 | Multitasking | Bigger netdev backlog and NAPI budget under load |
+| Optimize NetDev                                 | Multitasking | Two selects: backlog, budget plus budget usecs   |
 | TCP Slow Start After Idle                       | Multitasking | Keeps TCP throughput after idle gaps             |
-
-Every tweak is persistent: the saved intent comes back after boot and during checks. FAQ has the list.
 
 <details>
 <summary>How a switch becomes a system call</summary>
 <br />
 
-Tap. Persist. Apply. Verify. Report.
+Tap. Save. Daemon applies. Verify. Report.
 
-The Web UI saves intent first. `service.sh` applies it, then re-reads live state before saying it is done. If the value cannot be saved, the apply is skipped. No "trust me bro".
+Flipping a switch saves intent to `/data/adb/VinNet`. The daemon applies that intent only while a matching profile app runs in the foreground. Per-interface QDISC is the exception. It applies right away.
+
+No profile, no apply. That is the whole trick.
+
+</details>
+
+<details>
+<summary>Optimize NetDev, decoded</summary>
+<br />
+
+**Max Backlog:** 1000, 2000, 4000, 8000, 10000.
+
+**Budget + Budget Usecs:** 300+2000, 600+4000, 1200+8000.
+
+Bigger numbers help under heavy multitasking. They also burn CPU budget. Pick your poison.
 
 </details>
 
@@ -96,15 +111,29 @@ The Web UI saves intent first. `service.sh` applies it, then re-reads live state
 | `hhf`        | Heavy-hitter filter, isolates fat flows       |
 | `sfb`        | Stochastic fair blue, fairness when congested |
 
-QDISC specs carry tuned parameters. `cake` measures uplink with two 2 MB uploads to Cloudflare. Strict kernel says no, bare `cake` gets applied. Still works. Still honest.
+Specs carry tuned parameters. `cake` measures uplink with two 2 MB uploads to Cloudflare. Strict kernel says no, bare `cake` gets applied. Still works. Still honest.
 
 </details>
+
+## Profiles
+
+Assign once. The daemon does the rest.
+
+| Step | What happens |
+| :-- | :-- |
+| Assign Gaming or Multitasking to an app | Saved in `Preference.json` |
+| Open that app | Three-second settle. Toast confirms. Class tweaks apply and verify |
+| Leave the app, or screen off | Tweaks revert to the values captured before applying |
+
+None means none. System UI, permission controllers, and LatinIME get no profile. They show Unsupported. Fair.
 
 <details>
 <summary>Settings, not a mid-life crisis</summary>
 <br />
 
-**Theme:** Material or MiuiX. Saved in `Preference.json` and `localStorage`. Applied before first paint. No flash of the wrong look.
+**Theme:** Material or MiuiX. Saved and applied before first paint.
+
+**Language:** English or Indonesian. Auto-detected from the device locale. Saved choice wins.
 
 **Log Level:** Off, Error, Info, Debug. Default is Error. Off wipes the log.
 
@@ -112,13 +141,13 @@ QDISC specs carry tuned parameters. `cake` measures uplink with two 2 MB uploads
 
 **Export Log:** Shares `VinNet.log` through Android SEND. No digging through folders.
 
-Diagnostics follow the log level. Debug adds binary paths, dmesg, and Wi-Fi dumps.
+Dashboard reads latency, jitter, and loss percent. Loss is calculated over the last 20 ping samples.
 
 </details>
 
 ## Compatibility
 
-Magisk module format. No native binaries. No ABI cosplay.
+Magisk module format. Native daemon per ABI. arm64-v8a and armeabi-v7a only. Everything else gets aborted at install. No drama.
 
 <kbd>Magisk</kbd>&nbsp; <kbd>KernelSU</kbd>&nbsp; <kbd>APatch</kbd>
 
@@ -130,15 +159,15 @@ Only `fog` keeps the bundled `WCNSS_qcom_cfg.ini`. Other devices mount nothing (
 
 Root required. No PC, no fastboot, no terminal cosplay.
 
-| Do                                                                                  | What actually happens                                                                                                           |
-| :---------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------ |
-| Flash `VinNet-*.zip` from <kbd>Modules</kbd> &rarr; <kbd>Install from storage</kbd> | Installer reads the device codename. `fog` keeps the vendor Wi-Fi config. Everyone else gets `skip_mount` and zero vendor files |
-| Reboot                                                                              | Service waits for boot, publishes its PID, then starts the watchdog                                                             |
-| Open the Web UI                                                                     | Daemon gets checked. If dead, it restarts on the spot                                                                           |
-| Flip one switch                                                                     | Intent saved to `/data/adb/VinNet`, applied, re-read live                                                                       |
+| Do                                                                                  | What actually happens                                                                                                         |
+| :---------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------- |
+| Flash `VinNet-*.zip` from <kbd>Modules</kbd> &rarr; <kbd>Install from storage</kbd> | Installer verifies daemon, `service.sh`, and toast APK. `fog` keeps vendor Wi-Fi config. Everyone else gets `skip_mount`     |
+| Reboot                                                                              | Rust daemon boots, publishes `Daemon.pid`, starts foreground detection                                                      |
+| Open the Web UI                                                                     | Daemon gets checked. Dead daemon restarts on the spot. Language auto-detects                                                 |
+| Assign profiles, flip switches                                                      | Intent saved. Daemon applies while the matching app runs. Per-interface QDISC applies right away                              |
 
 > [!IMPORTANT]
-> Remove conflicting network modules first. Two modules writing the same `tc` and `settings` values make live state a liar. Not a flex.
+> Clean install first. Remove the old version completely. Two modules writing the same `tc` and `settings` values make live state a liar. Not a flex.
 
 ## Diagnostics
 
@@ -154,11 +183,12 @@ adb pull /data/adb/VinNet/VinNet.log
 <summary>What to include in a bug report</summary>
 <br />
 
-Do not just say "laggy". That is not a bug report. That is a vibe.
+Do not just say "laggy". That is not a bug report. That is a vibe, fr.
 
 - The log
 - Root manager + version, device/ROM, Android version
 - The tweak. For QDISC, the interface and discipline
+- The app profile involved, if any
 
 </details>
 
@@ -173,10 +203,10 @@ No. Anyone promising that is selling you vibes. Expect steadier ping and less ji
 </details>
 
 <details>
-<summary>Which tweaks are restored?</summary>
+<summary>How do Profiles work?</summary>
 <br />
 
-Everything with a saved intent: `IP Reach Disconnect`, `QDISC`, `Wi-Fi Force Low Latency Mode`, and `TCP Slow Start After Idle` come back after boot and during checks. `Optimize NetDev` is profile-owned: its saved value is applied while an app mapped to Multitasking runs, and the device defaults return at idle.
+Assign Gaming or Multitasking to an app. Foreground app stays for three seconds, daemon applies that class and shows a toast. Leave the app or turn the screen off, tweaks revert to prior values. No profile, no apply.
 
 </details>
 
@@ -192,7 +222,7 @@ Your device said no. The switch disables itself and sends no commands. Good modu
 <summary>Does the service drain battery?</summary>
 <br />
 
-Nope. Cheap 5 second loop. Ping only while the Web UI is open.
+Nope. Ping sampling runs every 5 seconds only while the Web UI is open. Idle daemon mostly sleeps on logcat events.
 
 </details>
 
@@ -208,19 +238,19 @@ Please do not. Two modules writing `tc` and `settings` is not a flex. It is a cl
 <summary>Why is the Web UI showing a PID out of nowhere?</summary>
 <br />
 
-That is the daemon. It starts on demand and the dashboard polls `status` live. If it dies, the next Web UI open brings it back. No ritual required.
+That is the daemon. Green dot means alive, grey dot means dead. Next Web UI open restarts it if needed. No ritual required.
 
 </details>
 
 ## Safety
 
 > [!WARNING]
-> Root can break things. VinNet changes network settings and kernel queue disciplines. Use your brain. Tweaks are opt-in, and some reset after reboot or interface changes. VinNet is not affiliated with Google, Android, Magisk, KernelSU, or APatch.
+> Root can break things. VinNet changes network settings and kernel queue disciplines. Use your brain. Tweaks are opt-in, saved values apply only through profiles, and some reset after reboot or interface changes. VinNet is not affiliated with Google, Android, Magisk, KernelSU, or APatch.
 
 ## Community
 
 - **Repository:** [Vinzz1234567890/VinNet](https://github.com/Vinzz1234567890/VinNet)
-- **Telegram:** [Vinzz Repository](https://t.me/VinzzRepository)
+- **Channel:** [Vinzz Repository](https://t.me/VinzzRepository)
 - **Feedback:** [@Vinzz1234567890](https://t.me/Vinzz1234567890)
 - **Like it?** [Star the repo](https://github.com/Vinzz1234567890/VinNet). If it slapped, say so. If not, file a log, not a vibe check.
 
