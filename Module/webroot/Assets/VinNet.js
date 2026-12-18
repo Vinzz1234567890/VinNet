@@ -258,9 +258,18 @@ let GestureAxis = null, GestureKind = null, GestureStartX = 0, GestureStartY = 0
 let NavigationButtons = null, NavigationButtonMap = null, NavigationSVGS = null, NavigationSVGButtonMap = null;
 let HeaderTitle = null, HeaderDescription = null, HeaderTimer = 0;
 
+let LastPageBase = null, LastPageDrag = null;
 function RenderPages() {
-    PagesElement.style.setProperty('--page-base', `${CurrentPageIndex * -100}%`);
-    PagesElement.style.setProperty('--page-drag', `${DragOffset}px`);
+    const Base = `${CurrentPageIndex * -100}%`;
+    if (Base !== LastPageBase) {
+        LastPageBase = Base;
+        PagesElement.style.setProperty('--page-base', Base);
+    }
+    const Drag = `${DragOffset}px`;
+    if (Drag !== LastPageDrag) {
+        LastPageDrag = Drag;
+        PagesElement.style.setProperty('--page-drag', Drag);
+    }
 }
 
 const PageSlideMs = 400;
@@ -380,7 +389,8 @@ function ResetGesture() {
 
 function BeginGesture(X, Y, Kind, PointerID) {
     if (DragFrameID) { cancelAnimationFrame(DragFrameID); DragFrameID = 0; }
-    PagesElement.querySelectorAll('.Page.BounceY').forEach(Page => Page.classList.remove('BounceY'));
+    BounceYPages.forEach(Page => Page.classList.remove('BounceY'));
+    BounceYPages.clear();
     ResetGesture();
     GestureKind = Kind; GesturePointerID = PointerID;
     GestureStartX = X; GestureStartY = Y;
@@ -448,14 +458,23 @@ function EndGesture(Commit, Element) {
 }
 
 const SpringTimers = new WeakMap();
+const BounceYPages = new Set();
 function SettleSpring(Node, Class, Offset, Velocity, Reset) {
     if (Math.abs(Offset) < 2) { Reset(); return; }
     const Ms = BounceMs(Offset, Velocity);
     Node.style.setProperty('--bounce-ms', `${Ms}ms`);
     Node.classList.add(Class);
+    if (Class === 'BounceY') BounceYPages.add(Node);
     Reset();
     clearTimeout(SpringTimers.get(Node));
-    SpringTimers.set(Node, setTimeout(() => Node.classList.remove(Class), Ms + 60));
+    SpringTimers.set(Node, setTimeout(() => {
+        Node.classList.remove(Class);
+        Node.style.removeProperty('--bounce-ms');
+        if (Class === 'BounceY') {
+            BounceYPages.delete(Node);
+            Node.style.removeProperty('--page-pull');
+        }
+    }, Ms + 60));
 }
 
 function BounceBack(Offset, Velocity) {
@@ -486,11 +505,18 @@ function RubberBand(Raw, Limit) {
 }
 
 let PullPage = null, PullStartY = 0, PullOffset = 0, PullActive = false;
+let PullFrameID = 0, PullPending = 0, PullMaxScroll = 0;
 let PullLastY = 0, PullLastAt = 0, PullVelocity = 0;
 let LastScrollAt = 0;
 PagesElement.addEventListener('scroll', () => { LastScrollAt = performance.now(); }, { passive: true, capture: true });
 
 function PullBegin(Page, Y) {
+    if (Page) {
+        clearTimeout(SpringTimers.get(Page));
+        Page.classList.remove('BounceY');
+        BounceYPages.delete(Page);
+    }
+    PullMaxScroll = Page ? Math.max(0, Page.scrollHeight - Page.clientHeight) : 0;
     PullPage = Page; PullStartY = Y; PullOffset = 0; PullActive = false;
     PullLastY = Y; PullLastAt = 0; PullVelocity = 0;
 }
@@ -498,28 +524,36 @@ function PullBegin(Page, Y) {
 function PullMove(E, Y) {
     if (!PullPage || GestureAxis !== 'y' || GestureKind !== 'touch') return;
     const Page = PullPage;
+    const Now = performance.now();
     if (!PullActive) {
         const Delta = Y - PullStartY;
         const AtTop = Page.scrollTop <= 0;
-        const AtBottom = Page.scrollTop + Page.clientHeight >= Page.scrollHeight - 1;
-        const Idle = performance.now() - LastScrollAt > 140;
+        const AtBottom = Page.scrollTop >= PullMaxScroll - 1;
+        const Idle = Now - LastScrollAt > 140;
         if (Idle && ((Delta > 0 && AtTop) || (Delta < 0 && AtBottom))) PullActive = true;
         else { PullStartY = Y; return; }
     }
     const Raw = Y - PullStartY;
     if ((Raw > 0 && PullOffset < 0) || (Raw < 0 && PullOffset > 0)) {
         PullActive = false; PullStartY = Y; PullOffset = 0;
+        if (PullFrameID) { cancelAnimationFrame(PullFrameID); PullFrameID = 0; }
         Page.classList.remove('Pulling');
         Page.style.removeProperty('--page-pull');
         return;
     }
     const Limit = Math.max(56, Page.clientHeight * EdgeLimitRatio);
-    const Now = performance.now();
     if (PullLastAt && Now > PullLastAt) PullVelocity = (Y - PullLastY) / (Now - PullLastAt);
     PullLastY = Y; PullLastAt = Now;
     PullOffset = RubberBand(Raw, Limit);
     Page.classList.add('Pulling');
-    Page.style.setProperty('--page-pull', `${PullOffset}px`);
+    PullPending = PullOffset;
+    if (!PullFrameID) {
+        PullFrameID = requestAnimationFrame(() => {
+            PullFrameID = 0;
+            if (!PullActive || !PullPage) return;
+            PullPage.style.setProperty('--page-pull', `${PullPending}px`);
+        });
+    }
     if (E.cancelable) E.preventDefault();
 }
 
@@ -529,6 +563,7 @@ function PullEnd() {
     const Offset = PullOffset;
     const Velocity = PullVelocity;
     PullPage = null; PullActive = false; PullOffset = 0; PullVelocity = 0;
+    if (PullFrameID) { cancelAnimationFrame(PullFrameID); PullFrameID = 0; }
     if (!Page || !Active) return;
     Page.classList.remove('Pulling');
     SettleSpring(Page, 'BounceY', Offset, Velocity, () => Page.style.setProperty('--page-pull', '0px'));
