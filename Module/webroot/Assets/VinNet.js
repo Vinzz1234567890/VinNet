@@ -248,7 +248,7 @@ const PageList = Object.keys(Page);
 const PagesElement = document.querySelector('.Pages');
 const PageWidth = () => PagesElement.clientWidth || 0;
 
-const CommitRatio = 0.22, CommitMaxPx = 96, CommitMinPx = 64, EdgeResistance = 3;
+const CommitRatio = 0.22, CommitMaxPx = 96, CommitMinPx = 64, EdgeLimitRatio = 0.16;
 
 let CurrentPageID = PageList[0], CurrentPageIndex = 0;
 let DragOffset = 0, PendingOffset = 0, DragFrameID = 0, Dragging = false;
@@ -374,11 +374,12 @@ function ResetGesture() {
     Dragging = false;
     GestureAxis = null; GestureKind = null; GesturePointerID = null;
     DragOffset = 0; PendingOffset = 0;
-    PagesElement.classList.remove('Dragging');
+    PagesElement.classList.remove('Dragging', 'Bounce');
 }
 
 function BeginGesture(X, Y, Kind, PointerID) {
     if (DragFrameID) { cancelAnimationFrame(DragFrameID); DragFrameID = 0; }
+    PagesElement.querySelectorAll('.Page.BounceY').forEach(Page => Page.classList.remove('BounceY'));
     ResetGesture();
     GestureKind = Kind; GesturePointerID = PointerID;
     GestureStartX = X; GestureStartY = Y;
@@ -410,7 +411,8 @@ function MoveGesture(X, Y, Event, OnAxisLock) {
     if (Event.cancelable) Event.preventDefault();
     let Offset = X - GestureStartX;
     if ((CurrentPageIndex === 0 && Offset > 0) || (CurrentPageIndex === PageList.length - 1 && Offset < 0)) {
-        Offset /= EdgeResistance;
+        const Limit = Math.max(48, PageWidth() * EdgeLimitRatio);
+        Offset = Math.sign(Offset) * Limit * (1 - 1 / (1 + Math.abs(Offset) / Limit));
     }
     PendingOffset = Offset;
     if (!DragFrameID) {
@@ -431,9 +433,66 @@ function EndGesture(Commit, Element) {
         Element.releasePointerCapture(GesturePointerID);
     }
     if (DragFrameID) { cancelAnimationFrame(DragFrameID); DragFrameID = 0; DragOffset = PendingOffset; }
+    const Edge = GestureAxis === 'x' && (
+        (CurrentPageIndex === 0 && DragOffset > 0) ||
+        (CurrentPageIndex === PageList.length - 1 && DragOffset < 0));
     if (Commit && GestureAxis === 'x') SetActivePage(PageList[CommitTargetIndex()]);
     ResetGesture();
+    if (Edge) BounceBack();
+    else RenderPages();
+}
+
+let BounceTimer = 0;
+function BounceBack() {
+    PagesElement.classList.add('Bounce');
     RenderPages();
+    clearTimeout(BounceTimer);
+    BounceTimer = setTimeout(() => PagesElement.classList.remove('Bounce'), 600);
+}
+
+let PullPage = null, PullStartY = 0, PullOffset = 0, PullActive = false, PullTimer = 0;
+let LastScrollAt = 0;
+PagesElement.addEventListener('scroll', () => { LastScrollAt = performance.now(); }, { passive: true, capture: true });
+
+function PullBegin(Page, Y) {
+    PullPage = Page; PullStartY = Y; PullOffset = 0; PullActive = false;
+}
+
+function PullMove(E, Y) {
+    if (!PullPage || GestureAxis !== 'y' || GestureKind !== 'touch') return;
+    const Page = PullPage;
+    if (!PullActive) {
+        const Delta = Y - PullStartY;
+        const AtTop = Page.scrollTop <= 0;
+        const AtBottom = Page.scrollTop + Page.clientHeight >= Page.scrollHeight - 1;
+        const Idle = performance.now() - LastScrollAt > 140;
+        if (Idle && ((Delta > 0 && AtTop) || (Delta < 0 && AtBottom))) PullActive = true;
+        else { PullStartY = Y; return; }
+    }
+    const Raw = Y - PullStartY;
+    if ((Raw > 0 && PullOffset < 0) || (Raw < 0 && PullOffset > 0)) {
+        PullActive = false; PullStartY = Y; PullOffset = 0;
+        Page.classList.remove('Pulling');
+        Page.style.removeProperty('--page-pull');
+        return;
+    }
+    const Limit = Math.max(56, Page.clientHeight * 0.16);
+    PullOffset = Math.sign(Raw) * Limit * (1 - 1 / (1 + Math.abs(Raw) / Limit));
+    Page.classList.add('Pulling');
+    Page.style.setProperty('--page-pull', `${PullOffset}px`);
+    if (E.cancelable) E.preventDefault();
+}
+
+function PullEnd() {
+    const Page = PullPage;
+    const Active = PullActive;
+    PullPage = null; PullActive = false; PullOffset = 0;
+    if (!Page || !Active) return;
+    Page.classList.remove('Pulling');
+    Page.classList.add('BounceY');
+    Page.style.setProperty('--page-pull', '0px');
+    clearTimeout(PullTimer);
+    PullTimer = setTimeout(() => Page.classList.remove('BounceY'), 600);
 }
 
 function SetupGestureListeners() {
@@ -455,15 +514,25 @@ function SetupGestureListeners() {
 
     PagesElement.addEventListener('touchstart', E => {
         if (DropdownOwnsGesture(E.target)) return;
-        if (E.touches.length === 1) BeginGesture(E.touches[0].screenX, E.touches[0].screenY, 'touch', null);
+        if (E.touches.length === 1) {
+            BeginGesture(E.touches[0].screenX, E.touches[0].screenY, 'touch', null);
+            PullBegin(E.target.closest ? E.target.closest('.Page') : null, E.touches[0].clientY);
+        }
     }, { passive: true });
 
     PagesElement.addEventListener('touchmove', E => {
-        if (GestureKind === 'touch' && E.touches.length === 1) MoveGesture(E.touches[0].screenX, E.touches[0].screenY, E, null);
+        if (GestureKind === 'touch' && E.touches.length === 1) {
+            MoveGesture(E.touches[0].screenX, E.touches[0].screenY, E, null);
+            PullMove(E, E.touches[0].clientY);
+        }
     }, { passive: false });
 
-    PagesElement.addEventListener('touchend', E => { if (GestureKind === 'touch' && E.touches.length === 0) EndGesture(true, E.currentTarget); });
-    PagesElement.addEventListener('touchcancel', E => { if (GestureKind === 'touch') EndGesture(false, E.currentTarget); });
+    PagesElement.addEventListener('touchend', E => {
+        if (GestureKind === 'touch' && E.touches.length === 0) { EndGesture(true, E.currentTarget); PullEnd(); }
+    });
+    PagesElement.addEventListener('touchcancel', E => {
+        if (GestureKind === 'touch') { EndGesture(false, E.currentTarget); PullEnd(); }
+    });
 
     document.addEventListener('dragstart', E => E.preventDefault());
 
