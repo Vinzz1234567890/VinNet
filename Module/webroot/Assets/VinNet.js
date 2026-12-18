@@ -389,7 +389,12 @@ function ResetGesture() {
 
 function BeginGesture(X, Y, Kind, PointerID) {
     if (DragFrameID) { cancelAnimationFrame(DragFrameID); DragFrameID = 0; }
-    BounceYPages.forEach(Page => Page.classList.remove('BounceY'));
+    BounceYPages.forEach(Page => {
+        clearTimeout(SpringTimers.get(Page));
+        Page.classList.remove('BounceY');
+        Page.style.removeProperty('--bounce-ms');
+        Page.style.removeProperty('--page-pull');
+    });
     BounceYPages.clear();
     ResetGesture();
     GestureKind = Kind; GesturePointerID = PointerID;
@@ -505,7 +510,7 @@ function RubberBand(Raw, Limit) {
 }
 
 let PullPage = null, PullStartY = 0, PullOffset = 0, PullActive = false;
-let PullFrameID = 0, PullPending = 0, PullMaxScroll = 0;
+let PullFrameID = 0, PullPending = 0;
 let PullLastY = 0, PullLastAt = 0, PullVelocity = 0;
 let LastScrollAt = 0;
 PagesElement.addEventListener('scroll', () => { LastScrollAt = performance.now(); }, { passive: true, capture: true });
@@ -516,7 +521,6 @@ function PullBegin(Page, Y) {
         Page.classList.remove('BounceY');
         BounceYPages.delete(Page);
     }
-    PullMaxScroll = Page ? Math.max(0, Page.scrollHeight - Page.clientHeight) : 0;
     PullPage = Page; PullStartY = Y; PullOffset = 0; PullActive = false;
     PullLastY = Y; PullLastAt = 0; PullVelocity = 0;
 }
@@ -528,14 +532,14 @@ function PullMove(E, Y) {
     if (!PullActive) {
         const Delta = Y - PullStartY;
         const AtTop = Page.scrollTop <= 0;
-        const AtBottom = Page.scrollTop >= PullMaxScroll - 1;
+        const AtBottom = Page.scrollTop + Page.clientHeight >= Page.scrollHeight - 1;
         const Idle = Now - LastScrollAt > 140;
         if (Idle && ((Delta > 0 && AtTop) || (Delta < 0 && AtBottom))) PullActive = true;
         else { PullStartY = Y; return; }
     }
     const Raw = Y - PullStartY;
     if ((Raw > 0 && PullOffset < 0) || (Raw < 0 && PullOffset > 0)) {
-        PullActive = false; PullStartY = Y; PullOffset = 0;
+        PullActive = false; PullStartY = Y; PullOffset = 0; PullLastAt = 0; PullVelocity = 0;
         if (PullFrameID) { cancelAnimationFrame(PullFrameID); PullFrameID = 0; }
         Page.classList.remove('Pulling');
         Page.style.removeProperty('--page-pull');
