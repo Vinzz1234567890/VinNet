@@ -252,6 +252,7 @@ const CommitRatio = 0.22, CommitMaxPx = 96, CommitMinPx = 64, EdgeLimitRatio = 0
 
 let CurrentPageID = PageList[0], CurrentPageIndex = 0;
 let DragOffset = 0, PendingOffset = 0, DragFrameID = 0, Dragging = false;
+let DragLastX = 0, DragLastAt = 0, DragVelocity = 0;
 let GestureAxis = null, GestureKind = null, GestureStartX = 0, GestureStartY = 0, GesturePointerID = null;
 
 let NavigationButtons = null, NavigationButtonMap = null, NavigationSVGS = null, NavigationSVGButtonMap = null;
@@ -373,7 +374,7 @@ function Navigation(ID) {
 function ResetGesture() {
     Dragging = false;
     GestureAxis = null; GestureKind = null; GesturePointerID = null;
-    DragOffset = 0; PendingOffset = 0;
+    DragOffset = 0; PendingOffset = 0; DragVelocity = 0; DragLastAt = 0;
     PagesElement.classList.remove('Dragging', 'Bounce');
 }
 
@@ -411,9 +412,11 @@ function MoveGesture(X, Y, Event, OnAxisLock) {
     if (Event.cancelable) Event.preventDefault();
     let Offset = X - GestureStartX;
     if ((CurrentPageIndex === 0 && Offset > 0) || (CurrentPageIndex === PageList.length - 1 && Offset < 0)) {
-        const Limit = Math.max(48, PageWidth() * EdgeLimitRatio);
-        Offset = Math.sign(Offset) * Limit * (1 - 1 / (1 + Math.abs(Offset) / Limit));
+        Offset = RubberBand(Offset, Math.max(48, PageWidth() * EdgeLimitRatio));
     }
+    const Now = performance.now();
+    if (DragLastAt && Now > DragLastAt) DragVelocity = (X - DragLastX) / (Now - DragLastAt);
+    DragLastX = X; DragLastAt = Now;
     PendingOffset = Offset;
     if (!DragFrameID) {
         DragFrameID = requestAnimationFrame(() => {
@@ -436,26 +439,60 @@ function EndGesture(Commit, Element) {
     const Edge = GestureAxis === 'x' && (
         (CurrentPageIndex === 0 && DragOffset > 0) ||
         (CurrentPageIndex === PageList.length - 1 && DragOffset < 0));
+    const EdgeOffset = DragOffset;
+    const EdgeVelocity = DragVelocity;
     if (Commit && GestureAxis === 'x') SetActivePage(PageList[CommitTargetIndex()]);
     ResetGesture();
-    if (Edge) BounceBack();
+    if (Edge) BounceBack(EdgeOffset, EdgeVelocity);
     else RenderPages();
 }
 
-let BounceTimer = 0;
-function BounceBack() {
-    PagesElement.classList.add('Bounce');
-    RenderPages();
-    clearTimeout(BounceTimer);
-    BounceTimer = setTimeout(() => PagesElement.classList.remove('Bounce'), 600);
+const SpringTimers = new WeakMap();
+function SettleSpring(Node, Class, Offset, Velocity, Reset) {
+    if (Math.abs(Offset) < 2) { Reset(); return; }
+    const Ms = BounceMs(Offset, Velocity);
+    Node.style.setProperty('--bounce-ms', `${Ms}ms`);
+    Node.classList.add(Class);
+    Reset();
+    clearTimeout(SpringTimers.get(Node));
+    SpringTimers.set(Node, setTimeout(() => Node.classList.remove(Class), Ms + 60));
 }
 
-let PullPage = null, PullStartY = 0, PullOffset = 0, PullActive = false, PullTimer = 0;
+function BounceBack(Offset, Velocity) {
+    SettleSpring(PagesElement, 'Bounce', Offset, Velocity, RenderPages);
+}
+
+function BounceMs(Offset, Velocity) {
+    const Outward = Velocity && Math.sign(Velocity) === Math.sign(Offset)
+        ? Math.min(180, Math.abs(Velocity) * 140)
+        : 0;
+    return Math.round(Math.min(700, Math.max(300, 320 + Math.abs(Offset) * 4 + Outward)));
+}
+
+const BounceEase = (() => {
+    const Samples = 48, Zeta = 0.52, Omega = 26, Span = 0.62;
+    const Wd = Omega * Math.sqrt(1 - Zeta * Zeta);
+    const Points = [];
+    for (let I = 0; I <= Samples; I++) {
+        const T = (I / Samples) * Span;
+        Points.push(1 - Math.exp(-Zeta * Omega * T) * (Math.cos(Wd * T) + (Zeta * Omega / Wd) * Math.sin(Wd * T)));
+    }
+    const End = Points[Points.length - 1];
+    return `linear(${Points.map(Value => (Value / End).toFixed(3)).join(', ')})`;
+})();
+document.documentElement.style.setProperty('--bounce-ease', BounceEase);
+function RubberBand(Raw, Limit) {
+    return Math.sign(Raw) * Limit * (1 - 1 / (1 + Math.abs(Raw) / Limit));
+}
+
+let PullPage = null, PullStartY = 0, PullOffset = 0, PullActive = false;
+let PullLastY = 0, PullLastAt = 0, PullVelocity = 0;
 let LastScrollAt = 0;
 PagesElement.addEventListener('scroll', () => { LastScrollAt = performance.now(); }, { passive: true, capture: true });
 
 function PullBegin(Page, Y) {
     PullPage = Page; PullStartY = Y; PullOffset = 0; PullActive = false;
+    PullLastY = Y; PullLastAt = 0; PullVelocity = 0;
 }
 
 function PullMove(E, Y) {
@@ -476,8 +513,11 @@ function PullMove(E, Y) {
         Page.style.removeProperty('--page-pull');
         return;
     }
-    const Limit = Math.max(56, Page.clientHeight * 0.16);
-    PullOffset = Math.sign(Raw) * Limit * (1 - 1 / (1 + Math.abs(Raw) / Limit));
+    const Limit = Math.max(56, Page.clientHeight * EdgeLimitRatio);
+    const Now = performance.now();
+    if (PullLastAt && Now > PullLastAt) PullVelocity = (Y - PullLastY) / (Now - PullLastAt);
+    PullLastY = Y; PullLastAt = Now;
+    PullOffset = RubberBand(Raw, Limit);
     Page.classList.add('Pulling');
     Page.style.setProperty('--page-pull', `${PullOffset}px`);
     if (E.cancelable) E.preventDefault();
@@ -486,13 +526,12 @@ function PullMove(E, Y) {
 function PullEnd() {
     const Page = PullPage;
     const Active = PullActive;
-    PullPage = null; PullActive = false; PullOffset = 0;
+    const Offset = PullOffset;
+    const Velocity = PullVelocity;
+    PullPage = null; PullActive = false; PullOffset = 0; PullVelocity = 0;
     if (!Page || !Active) return;
     Page.classList.remove('Pulling');
-    Page.classList.add('BounceY');
-    Page.style.setProperty('--page-pull', '0px');
-    clearTimeout(PullTimer);
-    PullTimer = setTimeout(() => Page.classList.remove('BounceY'), 600);
+    SettleSpring(Page, 'BounceY', Offset, Velocity, () => Page.style.setProperty('--page-pull', '0px'));
 }
 
 function SetupGestureListeners() {
