@@ -258,7 +258,8 @@ textarea {
     transition: none !important;
 }
 
-.Pages.Bounce .Page {
+.Pages.Bounce .Page,
+.Page.BounceY {
     transition: transform var(--bounce-ms, 480ms) var(--bounce-ease);
 }
 
@@ -269,10 +270,6 @@ textarea {
 .Page.Pulling,
 .Page.BounceY {
     will-change: transform;
-}
-
-.Page.BounceY {
-    transition: transform var(--bounce-ms, 480ms) var(--bounce-ease);
 }
 
 .Navigation {
