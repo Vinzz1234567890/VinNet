@@ -253,7 +253,7 @@ textarea {
 }
 
 .Pages.Bounce .Page {
-    transition: transform 0.55s cubic-bezier(0.34, 1.56, 0.64, 1);
+    transition: transform var(--bounce-ms, 480ms) var(--bounce-ease);
 }
 
 .Page.Pulling {
@@ -261,7 +261,7 @@ textarea {
 }
 
 .Page.BounceY {
-    transition: transform 0.55s cubic-bezier(0.34, 1.56, 0.64, 1);
+    transition: transform var(--bounce-ms, 480ms) var(--bounce-ease);
 }
 
 .Navigation {
