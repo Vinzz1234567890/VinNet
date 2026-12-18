@@ -541,8 +541,7 @@ function PullMove(E, Y) {
     if ((Raw > 0 && PullOffset < 0) || (Raw < 0 && PullOffset > 0)) {
         PullActive = false; PullStartY = Y; PullOffset = 0; PullLastAt = 0; PullVelocity = 0;
         if (PullFrameID) { cancelAnimationFrame(PullFrameID); PullFrameID = 0; }
-        Page.classList.remove('Pulling');
-        Page.style.removeProperty('--page-pull');
+        Page.style.setProperty('--page-pull', '0px');
         return;
     }
     const Limit = Math.max(56, Page.clientHeight * EdgeLimitRatio);
@@ -568,8 +567,12 @@ function PullEnd() {
     const Velocity = PullVelocity;
     PullPage = null; PullActive = false; PullOffset = 0; PullVelocity = 0;
     if (PullFrameID) { cancelAnimationFrame(PullFrameID); PullFrameID = 0; }
-    if (!Page || !Active) return;
+    if (!Page) return;
     Page.classList.remove('Pulling');
+    if (!Active) {
+        Page.style.setProperty('--page-pull', '0px');
+        return;
+    }
     SettleSpring(Page, 'BounceY', Offset, Velocity, () => Page.style.setProperty('--page-pull', '0px'));
 }
 
