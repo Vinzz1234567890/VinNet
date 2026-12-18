@@ -1,3 +1,9 @@
+@property --page-pull {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0px;
+}
+
 @font-face {
     font-family: 'Google Sans Flex';
     src: url('GoogleSansFlex.woff2') format('woff2');
@@ -258,6 +264,11 @@ textarea {
 
 .Page.Pulling {
     transition: none !important;
+}
+
+.Page.Pulling,
+.Page.BounceY {
+    will-change: transform;
 }
 
 .Page.BounceY {
