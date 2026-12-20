@@ -143,7 +143,7 @@
                             <use href="#Applications"></use>
                         </svg>
                         <span data-i18n="Applications">Applications</span>
-                        <span class="AppCount" id="AppCount"></span>
+                        <span class="AppCount" id="AppCount" aria-live="polite"></span>
                     </div>
                     <div class="AppTools">
                         <div class="AppSearchWrap">
@@ -500,7 +500,7 @@
             </button>
             <div class="AppPanel" inert aria-hidden="true">
                 <div class="AppPanelInner">
-                    <div class="AppProfileGroup" role="radiogroup">
+                    <div class="AppProfileGroup" role="radiogroup" aria-label="Application profile">
                         <button type="button" class="AppProfileOption AppProfileActive" role="radio" aria-checked="true"
                             data-profile="None" data-i18n="None">None</button>
                         <button type="button" class="AppProfileOption" role="radio" aria-checked="false"
@@ -508,6 +508,7 @@
                         <button type="button" class="AppProfileOption" role="radio" aria-checked="false"
                             data-profile="Multitasking" data-i18n="Multitasking">Multitasking</button>
                     </div>
+                    <span class="AppProfileNote" data-i18n="Unsupported" role="status" hidden>Unsupported</span>
                 </div>
             </div>
         </div>
