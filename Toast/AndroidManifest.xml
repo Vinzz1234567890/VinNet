@@ -1,22 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.VinNet.Toast">
-
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.VinNet.Toast">
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-
-    <permission
-        android:name="org.VinNet.Toast.SEND"
-        android:protectionLevel="signature" />
-
+    <permission android:name="org.VinNet.Toast.SEND" android:protectionLevel="signature" />
     <application
         android:label="VinNet Toast"
         android:icon="@drawable/Icon"
         android:allowBackup="false"
         android:hasCode="true">
-
-        <receiver
-            android:name=".ToastReceiver"
-            android:exported="true"
+        <receiver android:name=".ToastReceiver" android:exported="true"
             android:permission="org.VinNet.Toast.SEND" />
     </application>
 </manifest>
