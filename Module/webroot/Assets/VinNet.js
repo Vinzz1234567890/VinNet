@@ -1117,9 +1117,8 @@ function FillTweakSelect(Select, ID, Tweak, Value, Unsupported, Keys) {
 }
 
 function CreateTweakSelect(ID, Tweak, Value, Unsupported, Keys) {
-    const Select = document.createElement('div');
-    Select.className = 'TweakSelect';
-    Select.innerHTML = '<button type="button" class="TweakSelectField" aria-haspopup="listbox" aria-expanded="false"><span class="TweakSelectValue"></span><svg class="TweakSelectChevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg></button><div class="TweakSelectMenu" hidden></div>';
+    const Template = document.getElementById('TweakCardTemplate');
+    const Select = Template.content.querySelector('.TweakSelect').cloneNode(true);
     return FillTweakSelect(Select, ID, Tweak, Value, Unsupported, Keys);
 }
 
