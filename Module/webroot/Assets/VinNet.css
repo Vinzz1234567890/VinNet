@@ -1132,11 +1132,19 @@ textarea {
 }
 
 .AppCount {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
     margin-left: auto;
-    font-size: var(--fs-caption);
-    font-weight: 600;
+    padding: 0 9px;
+    border: 1px solid var(--divider);
+    border-radius: 999px;
+    background: var(--surf-hi);
     color: var(--on-surf-var);
+    font-size: var(--fs-caption);
+    font-weight: 700;
     font-variant-numeric: tabular-nums;
+    letter-spacing: 0.1px;
 }
 
 .AppTools {
@@ -1146,10 +1154,37 @@ textarea {
     margin-bottom: 8px;
 }
 
+@media (min-width: 470px) {
+    .AppTools {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 12px;
+    }
+
+    #AppFilters {
+        justify-content: flex-end;
+    }
+}
+
 .AppSearchWrap {
     position: relative;
     display: flex;
     align-items: center;
+}
+
+.AppSearchWrap::before {
+    content: '';
+    position: absolute;
+    left: 15px;
+    top: 50%;
+    width: 17px;
+    height: 17px;
+    transform: translateY(-50%);
+    background: var(--on-surf-var);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z'/%3E%3C/svg%3E") center / contain no-repeat;
+    pointer-events: none;
 }
 
 .AppSearch {
@@ -1157,9 +1192,10 @@ textarea {
     background: var(--surf-hi);
     color: var(--on-surf);
     border: 1px solid var(--out-var);
-    border-radius: 14px;
-    padding: 10px 38px 10px 14px;
+    border-radius: 999px;
+    padding: 10px 48px 10px 42px;
     font-size: var(--fs-body);
+    transition: border-color 0.2s var(--ease-smooth), box-shadow 0.2s var(--ease-smooth);
 }
 
 .AppSearch::-webkit-search-cancel-button {
@@ -1172,15 +1208,16 @@ textarea {
 }
 
 .AppSearch:focus-visible {
-    outline: 2px solid var(--pri);
-    outline-offset: 1px;
+    outline: none;
+    border-color: var(--pri);
+    box-shadow: 0 0 0 3px var(--pri-mix-14);
 }
 
 .AppSearchClear {
     position: absolute;
-    right: 8px;
-    width: 28px;
-    height: 28px;
+    right: 2px;
+    width: 44px;
+    height: 44px;
     display: grid;
     place-items: center;
     border: 0;
@@ -1204,6 +1241,11 @@ textarea {
 
 #AppFilters {
     padding: 0;
+}
+
+#AppFilters .TweakChip {
+    min-height: 44px;
+    padding: 0 14px;
 }
 
 .AppRow {
@@ -1300,30 +1342,40 @@ textarea {
 }
 
 .AppProfileGroup {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 4px;
     padding: 4px;
-    margin: 2px 0 10px;
+    margin: 2px 0 12px;
     border-radius: 14px;
     background: var(--surf-c);
     border: 1px solid var(--divider);
 }
 
 .AppProfileOption {
-    flex: 1 1 auto;
     min-width: 0;
-    padding: 9px 10px;
+    min-height: 44px;
+    padding: 0 6px;
     border: 0;
     border-radius: 10px;
     background: transparent;
     color: var(--on-surf-var);
     font-size: var(--fs-body);
     font-weight: 600;
+    line-height: 1.2;
     text-align: center;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     cursor: pointer;
     transition: background-color 0.2s var(--ease-smooth), color 0.2s var(--ease-smooth), transform 0.15s ease, box-shadow 0.2s var(--ease-smooth);
+}
+
+@media (max-width: 360px) {
+    .AppProfileOption {
+        padding: 0 4px;
+        font-size: var(--fs-caption);
+    }
 }
 
 .AppProfileOption:active {
@@ -1416,9 +1468,17 @@ textarea {
 }
 
 .AppEmpty {
-    font-size: var(--fs-body);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 76px;
+    padding: 18px 14px;
+    border: 1px solid var(--divider);
+    border-radius: 16px;
+    background: var(--surf-lo);
     color: var(--on-surf-var);
-    padding: 14px 0 2px;
+    font-size: var(--fs-body);
+    line-height: 1.45;
     text-align: center;
 }
 
