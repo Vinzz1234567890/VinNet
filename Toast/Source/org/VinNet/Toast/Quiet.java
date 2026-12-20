@@ -9,7 +9,6 @@ import java.util.Collections;
 import java.util.List;
 
 public final class Quiet {
-
         private static final String PACKAGE = "org.VinNet.Toast";
         private static final String CHANNEL_ID = "com.android.server.wm.AlertWindowNotification - " + PACKAGE;
         private static final String SYSTEM_PACKAGE = "android";
@@ -29,27 +28,20 @@ public final class Quiet {
 
                         Object manager = notificationManager();
                         Class<?> managerClass = Class.forName("android.app.INotificationManager");
-
                         managerClass.getMethod("createNotificationChannelsForPackage", String.class, int.class,
                                         sliceClass)
                                         .invoke(manager, SYSTEM_PACKAGE, SYSTEM_UID, slice);
 
                         Throwable updateError = null;
                         try {
-                                managerClass
-                                                .getMethod("updateNotificationChannelForPackage", String.class,
-                                                                int.class,
-                                                                NotificationChannel.class)
-                                                .invoke(manager, SYSTEM_PACKAGE, SYSTEM_UID, channel);
-                        } catch (NoSuchMethodException legacy) {
                                 try {
-                                        managerClass
-                                                        .getMethod("updateNotificationChannelForPackage", String.class,
-                                                                        int.class,
-                                                                        NotificationChannel.class, boolean.class)
+                                        managerClass.getMethod("updateNotificationChannelForPackage", String.class,
+                                                        int.class, NotificationChannel.class)
+                                                        .invoke(manager, SYSTEM_PACKAGE, SYSTEM_UID, channel);
+                                } catch (NoSuchMethodException legacy) {
+                                        managerClass.getMethod("updateNotificationChannelForPackage", String.class,
+                                                        int.class, NotificationChannel.class, boolean.class)
                                                         .invoke(manager, SYSTEM_PACKAGE, SYSTEM_UID, channel, false);
-                                } catch (Throwable error) {
-                                        updateError = error;
                                 }
                         } catch (Throwable error) {
                                 updateError = error;
@@ -59,8 +51,7 @@ public final class Quiet {
                         try {
                                 current = (NotificationChannel) managerClass
                                                 .getMethod("getNotificationChannelForPackage", String.class, int.class,
-                                                                String.class,
-                                                                String.class, boolean.class)
+                                                                String.class, String.class, boolean.class)
                                                 .invoke(manager, SYSTEM_PACKAGE, SYSTEM_UID, CHANNEL_ID, null, false);
                         } catch (NoSuchMethodException legacy) {
                                 current = (NotificationChannel) managerClass
@@ -68,12 +59,15 @@ public final class Quiet {
                                                                 String.class)
                                                 .invoke(manager, SYSTEM_PACKAGE, SYSTEM_UID, CHANNEL_ID);
                         }
-                        if (current == null)
+
+                        if (current == null) {
                                 throw new IllegalStateException("channel missing");
+                        }
                         int importance = current.getImportance();
                         if (importance != NotificationManager.IMPORTANCE_NONE) {
-                                throw new IllegalStateException("importance still " + importance
-                                                + (updateError == null ? "" : " (" + updateError + ")"));
+                                throw new IllegalStateException(
+                                                "importance still " + importance + (updateError == null ? ""
+                                                                : " (" + updateError + ")"));
                         }
                         System.out.println("quiet: " + CHANNEL_ID);
                 } catch (Throwable error) {
@@ -86,8 +80,8 @@ public final class Quiet {
         }
 
         private static Object notificationManager() throws Exception {
-                Class<?> serviceManager = Class.forName("android.os.ServiceManager");
-                IBinder binder = (IBinder) serviceManager.getMethod("getService", String.class)
+                IBinder binder = (IBinder) Class.forName("android.os.ServiceManager")
+                                .getMethod("getService", String.class)
                                 .invoke(null, "notification");
                 if (binder == null) {
                         throw new IllegalStateException("notification service unavailable");
