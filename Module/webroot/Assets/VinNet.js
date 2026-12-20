@@ -271,6 +271,7 @@ function SyncPageAttributes() {
     Array.from(PagesElement.children).forEach((Child, I) => {
         const Active = I === CurrentPageIndex;
         Child.toggleAttribute('inert', !Active);
+        Child.classList.toggle('Active', Active);
         Child.setAttribute('aria-hidden', Active ? 'false' : 'true');
     });
 }
@@ -661,6 +662,21 @@ function SetMonitorValue(ID, Value, Color, StatusFn, Unit = ' ms') {
         }
     }
     if (Element.textContent === Next) return;
+    const Prev = Number(Element.dataset.value);
+    Element.dataset.value = Empty ? '' : String(Value);
+    if (!Empty && Number.isFinite(Prev) && Prev !== Value) {
+        const Start = performance.now(), From = Prev, To = Value;
+        cancelAnimationFrame(Element._tween || 0);
+        const Step = Now => {
+            const T = Math.min(1, (Now - Start) / 420);
+            const Ease = 1 - Math.pow(1 - T, 3);
+            Element.textContent = Math.round(From + (To - From) * Ease) + Unit;
+            Element._tween = T < 1 ? requestAnimationFrame(Step) : 0;
+            if (T >= 1) Element.textContent = Next;
+        };
+        Element._tween = requestAnimationFrame(Step);
+        return;
+    }
     Element.style.opacity = '0.3';
     Element.textContent = Next;
     requestAnimationFrame(() => { Element.style.opacity = '1'; });
