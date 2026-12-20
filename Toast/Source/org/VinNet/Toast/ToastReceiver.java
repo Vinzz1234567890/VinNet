@@ -27,25 +27,22 @@ import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.view.animation.AccelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
+import android.view.animation.LinearInterpolator;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.io.InputStream;
 
 public final class ToastReceiver extends BroadcastReceiver {
-
     public static final String ACTION_SHOW = "org.VinNet.Toast.SHOW";
     private static final String TAG = "VinNetToast";
 
     private static final int FADE_IN_MS = 260;
     private static final int FADE_OUT_MS = 220;
-
     private static final int MIN_MS = 3000;
     private static final int MAX_MS = 8000;
-
     private static final int MAX_TEXT = 240;
     private static final int MAX_PROFILE = 32;
-
     private static final float AVATAR_DP = 30f;
 
     private static final int ACCENT_GAMING = 0xFFFF7A59;
@@ -57,9 +54,7 @@ public final class ToastReceiver extends BroadcastReceiver {
 
     private static Shown sShown;
     private static long sLastSeq;
-
     private static Bitmap sBanner;
-
     private static Bitmap sPortrait;
     private static int sPortraitSize;
 
@@ -87,8 +82,7 @@ public final class ToastReceiver extends BroadcastReceiver {
         show(context.getApplicationContext(), text, profile, duration, goAsync());
     }
 
-    private static void show(Context context, String text, String profile, long duration,
-            PendingResult pending) {
+    private static void show(Context context, String text, String profile, long duration, PendingResult pending) {
         WindowManager manager = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
         if (manager == null) {
             pending.finish();
@@ -126,8 +120,7 @@ public final class ToastReceiver extends BroadcastReceiver {
         row.setPadding(dp(context, 7), dp(context, 6), dp(context, 18), dp(context, 6));
 
         GradientDrawable background = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[] { 0xFF15171E, 0xFF05060A });
+                GradientDrawable.Orientation.TOP_BOTTOM, new int[] { 0xFF15171E, 0xFF05060A });
         background.setCornerRadius(dp(context, 100));
         background.setStroke(Math.max(2, dp(context, 1f)), accent);
         row.setBackground(background);
@@ -146,8 +139,7 @@ public final class ToastReceiver extends BroadcastReceiver {
         label.setLetterSpacing(0.015f);
         label.setSingleLine(true);
         label.setEllipsize(TextUtils.TruncateAt.END);
-        label.setMaxWidth(
-                Math.round(context.getResources().getDisplayMetrics().widthPixels * 0.70f));
+        label.setMaxWidth(Math.round(context.getResources().getDisplayMetrics().widthPixels * 0.70f));
         row.addView(label);
         return row;
     }
@@ -157,8 +149,7 @@ public final class ToastReceiver extends BroadcastReceiver {
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
                 PixelFormat.TRANSLUCENT);
         params.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         params.y = dp(context, 96);
@@ -169,8 +160,8 @@ public final class ToastReceiver extends BroadcastReceiver {
 
     private static boolean animationsEnabled(Context context) {
         try {
-            return Settings.Global.getFloat(context.getContentResolver(),
-                    Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f;
+            return Settings.Global.getFloat(
+                    context.getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f;
         } catch (Throwable ignored) {
             return true;
         }
@@ -216,7 +207,6 @@ public final class ToastReceiver extends BroadcastReceiver {
     }
 
     private static final class Avatar extends View {
-
         private final Bitmap portrait;
         private final int stroke;
         private final Paint backdrop = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -246,13 +236,8 @@ public final class ToastReceiver extends BroadcastReceiver {
             ring = ValueAnimator.ofFloat(1f, 0f);
             ring.setDuration(Math.max(1L, duration - FADE_OUT_MS - FADE_IN_MS));
             ring.setStartDelay(FADE_IN_MS);
-            ring.setInterpolator(new android.view.animation.LinearInterpolator());
-            ring.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
-                @Override
-                public void onAnimationUpdate(ValueAnimator animation) {
-                    invalidate();
-                }
-            });
+            ring.setInterpolator(new LinearInterpolator());
+            ring.addUpdateListener(animation -> invalidate());
             ring.start();
         }
 
@@ -267,12 +252,12 @@ public final class ToastReceiver extends BroadcastReceiver {
         protected void onDraw(Canvas canvas) {
             float cx = getWidth() / 2f;
             float cy = getHeight() / 2f;
-            canvas.drawCircle(cx, cy, Math.min(getWidth(), getHeight()) / 2f, backdrop);
+            int min = Math.min(getWidth(), getHeight());
+            canvas.drawCircle(cx, cy, min / 2f, backdrop);
             if (portrait != null) {
-                canvas.drawBitmap(portrait, cx - portrait.getWidth() / 2f,
-                        cy - portrait.getHeight() / 2f, null);
+                canvas.drawBitmap(portrait, cx - portrait.getWidth() / 2f, cy - portrait.getHeight() / 2f, null);
             }
-            float radius = (Math.min(getWidth(), getHeight()) - stroke) / 2f;
+            float radius = (min - stroke) / 2f;
             RectF oval = new RectF(cx - radius, cy - radius, cx + radius, cy + radius);
             canvas.drawCircle(cx, cy, radius, track);
             float progress = ring == null ? 1f : (float) ring.getAnimatedValue();
@@ -301,22 +286,22 @@ public final class ToastReceiver extends BroadcastReceiver {
             Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             BitmapShader shader = new BitmapShader(source, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
             float scale = Math.max((float) size / source.getWidth(), (float) size / source.getHeight());
-            float tx = size / 2f - source.getWidth() * BANNER_FOCUS_X * scale;
-            float ty = size / 2f - source.getHeight() * BANNER_FOCUS_Y * scale;
-            tx = Math.min(0f, Math.max(size - source.getWidth() * scale, tx));
-            ty = Math.min(0f, Math.max(size - source.getHeight() * scale, ty));
+            float sw = source.getWidth() * scale;
+            float sh = source.getHeight() * scale;
+            float half = size / 2f;
+            float tx = Math.min(0f, Math.max(size - sw, half - sw * BANNER_FOCUS_X));
+            float ty = Math.min(0f, Math.max(size - sh, half - sh * BANNER_FOCUS_Y));
             Matrix matrix = new Matrix();
             matrix.setScale(scale, scale);
             matrix.postTranslate(tx, ty);
             shader.setLocalMatrix(matrix);
             paint.setShader(shader);
-            canvas.drawCircle(size / 2f, size / 2f, size / 2f, paint);
+            canvas.drawCircle(half, half, half, paint);
             return output;
         }
     }
 
     private static final class Shown {
-
         private final Context context;
         private final WindowManager manager;
         private final View view;
@@ -366,29 +351,22 @@ public final class ToastReceiver extends BroadcastReceiver {
                     return true;
                 }
                 view.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-                view.getViewTreeObserver().addOnPreDrawListener(
-                        new ViewTreeObserver.OnPreDrawListener() {
-                            @Override
-                            public boolean onPreDraw() {
-                                view.getViewTreeObserver().removeOnPreDrawListener(this);
-                                Log.i(TAG, "drawn " + view.getWidth() + "x" + view.getHeight()
-                                        + " visible=" + view.isShown());
-                                if (view.isAttachedToWindow()) {
-                                    view.animate()
-                                            .alpha(1f)
-                                            .setDuration(FADE_IN_MS)
-                                            .setInterpolator(new DecelerateInterpolator(1.5f))
-                                            .withEndAction(new Runnable() {
-                                                @Override
-                                                public void run() {
-                                                    view.setLayerType(View.LAYER_TYPE_NONE, null);
-                                                }
-                                            })
-                                            .start();
-                                }
-                                return true;
-                            }
-                        });
+                view.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+                    @Override
+                    public boolean onPreDraw() {
+                        view.getViewTreeObserver().removeOnPreDrawListener(this);
+                        Log.i(TAG, "drawn " + view.getWidth() + "x" + view.getHeight() + " visible=" + view.isShown());
+                        if (view.isAttachedToWindow()) {
+                            view.animate()
+                                    .alpha(1f)
+                                    .setDuration(FADE_IN_MS)
+                                    .setInterpolator(new DecelerateInterpolator(1.5f))
+                                    .withEndAction(() -> view.setLayerType(View.LAYER_TYPE_NONE, null))
+                                    .start();
+                        }
+                        return true;
+                    }
+                });
                 return true;
             } catch (Throwable error) {
                 Log.e(TAG, "attach failed", error);
@@ -401,27 +379,19 @@ public final class ToastReceiver extends BroadcastReceiver {
             if (hide != null) {
                 handler.removeCallbacks(hide);
             }
-            hide = new Runnable() {
-                @Override
-                public void run() {
-                    Log.i(TAG, "removing");
-                    if (!animationsEnabled(context)) {
-                        drop();
-                        return;
-                    }
-                    view.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-                    view.animate()
-                            .alpha(0f)
-                            .setDuration(FADE_OUT_MS)
-                            .setInterpolator(new AccelerateInterpolator(1.5f))
-                            .withEndAction(new Runnable() {
-                                @Override
-                                public void run() {
-                                    drop();
-                                }
-                            })
-                            .start();
+            hide = () -> {
+                Log.i(TAG, "removing");
+                if (!animationsEnabled(context)) {
+                    drop();
+                    return;
                 }
+                view.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                view.animate()
+                        .alpha(0f)
+                        .setDuration(FADE_OUT_MS)
+                        .setInterpolator(new AccelerateInterpolator(1.5f))
+                        .withEndAction(this::drop)
+                        .start();
             };
             handler.postDelayed(hide, Math.max(0L, duration - FADE_OUT_MS));
         }
