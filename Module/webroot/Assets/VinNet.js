@@ -1,8 +1,7 @@
 const Core = '/data/adb/VinNet';
 const Service = '/data/adb/modules/VinNet/service.sh';
-
-let CallbackCounter = 0;
 const ExecTimeout = 20000;
+let CallbackCounter = 0;
 let ShellQueue = Promise.resolve();
 
 function QueueShell(Start) {
@@ -10,6 +9,7 @@ function QueueShell(Start) {
     ShellQueue = Next.then(() => { }, () => { });
     return Next;
 }
+
 function Retire(Name) {
     const Sink = () => { };
     Sink.stdout = Sink.stderr = { emit: Sink };
@@ -17,6 +17,7 @@ function Retire(Name) {
     window[Name] = Sink;
     setTimeout(() => { delete window[Name]; }, 60000);
 }
+
 function exec(cmd, Quiet = false, Timeout = ExecTimeout) {
     return QueueShell(() => new Promise((resolve, reject) => {
         if (!window.ksu || typeof ksu.exec !== 'function') { resolve(''); return; }
@@ -31,15 +32,13 @@ function exec(cmd, Quiet = false, Timeout = ExecTimeout) {
             if (!Quiet) Log('Exec', `${Math.round(performance.now() - Start)} ms | exit ${Code} | ${cmd}`, 'Debug');
             Code === 0 ? resolve(Message) : reject(Message);
         }
-        window[CallbackName] = (Code, Output, Error) => Finish(Code, Code === 0 ? (Output || '').trim() : (Error || '').trim());
+        window[CallbackName] = (Code, Output, Error) => Finish(Code, (Code === 0 ? Output : Error || '').trim());
         try { ksu.exec(cmd, JSON.stringify({}), CallbackName); } catch (e) { Finish(-1, String(e)); }
     }));
 }
 
 function runShell(Command, Quiet = false) {
-    if (!window.ksu || typeof ksu.spawn !== 'function') {
-        return Promise.reject('ksu.spawn unavailable');
-    }
+    if (!window.ksu || typeof ksu.spawn !== 'function') return Promise.reject('ksu.spawn unavailable');
     return QueueShell(() => new Promise((resolve, reject) => {
         const CallbackName = `__spawn_cb_${++CallbackCounter}`, Start = performance.now();
         const Out = [], Err = [];
@@ -57,7 +56,7 @@ function runShell(Command, Quiet = false) {
         window[CallbackName] = {
             stdout: { emit: (Event, Data) => { if (Event === 'data' && Data != null) Out.push(Data); } },
             stderr: { emit: (Event, Data) => { if (Event === 'data' && Data != null) Err.push(Data); } },
-            emit: (Event, Data) => { if (Event === 'exit') finish(Data); }
+            emit: (Event, Data) => { if (Event === 'exit') finish(Data); },
         };
         try {
             ksu.spawn(Command, '[]', JSON.stringify({}), CallbackName);
@@ -74,8 +73,7 @@ const Sleep = Ms => new Promise(Resolve => setTimeout(Resolve, Ms));
 
 const LogLevels = ['Off', 'Error', 'Info', 'Debug'];
 const LogBufferSizes = ['2k', '8k', '32k', '128k', '512k'];
-let LogLevel = null, LogQueue = [], LogFlushing = false, LogFlushTimer = null;
-let LogBuffer = null;
+let LogLevel = null, LogQueue = [], LogFlushing = false, LogFlushTimer = null, LogBuffer = null;
 
 const Log = (Tag, Data, Level = 'Error') => {
     const Rank = LogLevels.indexOf(Level);
@@ -100,12 +98,9 @@ function FlushLog() {
     LogQueue = [];
     if (!Lines.length) return;
     LogFlushing = true;
-    exec(`sh ${Service} log ${Lines.join(' ')}`, true).catch(() => {
-        LogQueue = Pending.concat(LogQueue).slice(-80);
-    }).finally(() => {
-        LogFlushing = false;
-        if (LogQueue.length) ScheduleFlush();
-    });
+    exec(`sh ${Service} log ${Lines.join(' ')}`, true)
+        .catch(() => { LogQueue = Pending.concat(LogQueue).slice(-80); })
+        .finally(() => { LogFlushing = false; if (LogQueue.length) ScheduleFlush(); });
 }
 
 addEventListener('error', Event => {
@@ -128,10 +123,7 @@ async function FetchJSON(File, Quiet = false, Timeout = ExecTimeout) {
 }
 
 let DataRequest = null;
-function FetchData(Quiet = false) {
-    if (!DataRequest) DataRequest = FetchJSON('Data.json', Quiet, 5000).finally(() => { DataRequest = null; });
-    return DataRequest;
-}
+const FetchData = (Quiet = false) => DataRequest ??= FetchJSON('Data.json', Quiet, 5000).finally(() => { DataRequest = null; });
 
 const SnackElement = document.getElementById('Snack');
 let SnackTimer;
@@ -151,10 +143,10 @@ function OpenLink(URL) {
 }
 
 const ElementCache = new Map();
-function GetElement(ID) {
+const GetElement = ID => {
     if (!ElementCache.has(ID)) ElementCache.set(ID, document.getElementById(ID));
     return ElementCache.get(ID);
-}
+};
 
 const LatencyColor = v => v <= 30 ? 'var(--Good)' : v <= 50 ? 'var(--Warn)' : 'var(--Bad)';
 const JitterColor = v => v === 0 ? 'var(--Good)' : v <= 10 ? 'var(--Warn)' : 'var(--Bad)';
@@ -165,8 +157,8 @@ const Languages = {
     Indonesian: { Label: 'Indonesian', File: 'Languages/Indonesian.js', Html: 'id', Codes: ['id', 'in'] },
 };
 const LanguageNames = Object.keys(Languages);
-const LanguageLabel = Name => (Languages[Name] && Languages[Name].Label) || Name;
-const Strings = window.VinNetStrings || (window.VinNetStrings = {});
+const LanguageLabel = Name => Languages[Name]?.Label || Name;
+const Strings = window.VinNetStrings ||= {};
 const StringsLoading = new Map();
 
 function LoadStrings(Name) {
@@ -186,8 +178,7 @@ function LoadStrings(Name) {
 }
 
 let Language = 'English';
-
-const T = Key => (Strings[Language] && Strings[Language][Key]) || Key;
+const T = Key => Strings[Language]?.[Key] || Key;
 
 function MatchLanguage(Tag) {
     const Base = String(Tag || '').toLowerCase().split(/[-_]/)[0];
@@ -196,7 +187,7 @@ function MatchLanguage(Tag) {
 
 function DetectLanguage() {
     const Tags = [];
-    try { if (Array.isArray(navigator.languages)) Tags.push(...navigator.languages); } catch (e) { }
+    try { if (Array.isArray(navigator.languages)) Tags.push(...navigator.languages); } catch { }
     if (navigator.language) Tags.push(navigator.language);
     return Tags.length ? MatchLanguage(Tags[0]) : 'English';
 }
@@ -206,7 +197,7 @@ function ReadCachedLanguage() {
         const Cached = localStorage.getItem('VinNet_Language');
         if (Cached === 'Indonesia') return 'Indonesian';
         if (LanguageNames.includes(Cached)) return Cached;
-    } catch (e) { }
+    } catch { }
     return null;
 }
 
@@ -216,9 +207,9 @@ function SetLanguage(Name) {
 }
 
 function ApplyStaticText() {
-    for (const Element of document.querySelectorAll('[data-i18n]')) Element.textContent = T(Element.dataset.i18n);
-    for (const Element of document.querySelectorAll('[data-i18n-aria]')) Element.setAttribute('aria-label', T(Element.dataset.i18nAria));
-    for (const Element of document.querySelectorAll('[data-i18n-placeholder]')) Element.placeholder = T(Element.dataset.i18nPlaceholder);
+    for (const El of document.querySelectorAll('[data-i18n]')) El.textContent = T(El.dataset.i18n);
+    for (const El of document.querySelectorAll('[data-i18n-aria]')) El.setAttribute('aria-label', T(El.dataset.i18nAria));
+    for (const El of document.querySelectorAll('[data-i18n-placeholder]')) El.placeholder = T(El.dataset.i18nPlaceholder);
 }
 
 SetLanguage(ReadCachedLanguage() || DetectLanguage());
@@ -243,33 +234,23 @@ const Page = {
     Settings: { Title: 'Settings', Description: 'Configure Module Behavior' },
     Info: { Title: 'Info', Description: 'Details about Module' },
 };
-
 const PageList = Object.keys(Page);
 const PagesElement = document.querySelector('.Pages');
 const PageWidth = () => PagesElement.clientWidth || 0;
-
 const CommitRatio = 0.22, CommitMaxPx = 96, CommitMinPx = 64, EdgeLimitRatio = 0.16;
 
 let CurrentPageID = PageList[0], CurrentPageIndex = 0;
 let DragOffset = 0, PendingOffset = 0, DragFrameID = 0, Dragging = false;
 let DragLastX = 0, DragLastAt = 0, DragVelocity = 0;
 let GestureAxis = null, GestureKind = null, GestureStartX = 0, GestureStartY = 0, GesturePointerID = null;
-
-let NavigationButtons = null, NavigationButtonMap = null, NavigationSVGS = null, NavigationSVGButtonMap = null;
+let NavigationButtons = null, NavigationSVGS = null, NavigationSVGButtonMap = null;
 let HeaderTitle = null, HeaderDescription = null, HeaderTimer = 0;
-
 let LastPageBase = null, LastPageDrag = null;
+
 function RenderPages() {
-    const Base = `${CurrentPageIndex * -100}%`;
-    if (Base !== LastPageBase) {
-        LastPageBase = Base;
-        PagesElement.style.setProperty('--page-base', Base);
-    }
-    const Drag = `${DragOffset}px`;
-    if (Drag !== LastPageDrag) {
-        LastPageDrag = Drag;
-        PagesElement.style.setProperty('--page-drag', Drag);
-    }
+    const Base = `${CurrentPageIndex * -100}%`, Drag = `${DragOffset}px`;
+    if (Base !== LastPageBase) PagesElement.style.setProperty('--page-base', LastPageBase = Base);
+    if (Drag !== LastPageDrag) PagesElement.style.setProperty('--page-drag', LastPageDrag = Drag);
 }
 
 const PageSlideMs = 400;
@@ -313,32 +294,23 @@ function FillHeader(Meta) {
 
 function UpdateHeader(Meta) {
     if (!Meta) return;
-    if (!HeaderTitle) HeaderTitle = document.querySelector('.HeaderTitle');
-    if (!HeaderDescription) HeaderDescription = document.querySelector('.HeaderDescription');
+    HeaderTitle ||= document.querySelector('.HeaderTitle');
+    HeaderDescription ||= document.querySelector('.HeaderDescription');
     if (!HeaderTitle || !HeaderDescription) return;
     const HeaderText = HeaderTitle.parentElement;
-    if (!HeaderText) {
-        FillHeader(Meta);
-        return;
-    }
+    if (!HeaderText) { FillHeader(Meta); return; }
     HeaderText.style.opacity = '0';
     clearTimeout(HeaderTimer);
-    HeaderTimer = setTimeout(() => {
-        FillHeader(Meta);
-        HeaderText.style.opacity = '1';
-    }, 150);
+    HeaderTimer = setTimeout(() => { FillHeader(Meta); HeaderText.style.opacity = '1'; }, 150);
 }
 
 function SyncNavigation(ID) {
-    if (!NavigationButtons) {
-        NavigationButtons = document.querySelectorAll('.NavigationBar, .NavigationBarActive');
-        NavigationButtonMap = new Map([...NavigationButtons].map(B => [B.dataset.page, B]));
-    }
+    NavigationButtons ||= document.querySelectorAll('.NavigationBar, .NavigationBarActive');
     NavigationButtons.forEach(B => {
         const IsActive = B.dataset.page === ID;
         B.classList.toggle('NavigationBarActive', IsActive);
         B.classList.toggle('NavigationBar', !IsActive);
-        if (IsActive) B.setAttribute('aria-current', 'page'); else B.removeAttribute('aria-current');
+        IsActive ? B.setAttribute('aria-current', 'page') : B.removeAttribute('aria-current');
     });
     UpdateNavigationIcons();
 }
@@ -346,7 +318,8 @@ function SyncNavigation(ID) {
 function SetActivePage(ID) {
     const Index = PageList.indexOf(ID);
     if (Index === -1 || ID === CurrentPageID) return;
-    CurrentPageID = ID; CurrentPageIndex = Index;
+    CurrentPageID = ID;
+    CurrentPageIndex = Index;
     RenderPages();
     SyncPageAttributes();
     SyncNavigation(ID);
@@ -366,8 +339,7 @@ function SetActivePage(ID) {
 function CommitTargetIndex() {
     const Width = PageWidth();
     const Threshold = Width ? Math.min(Width * CommitRatio, CommitMaxPx) : CommitMinPx;
-    const LastIndex = PageList.length - 1;
-    if (DragOffset < -Threshold && CurrentPageIndex < LastIndex) return CurrentPageIndex + 1;
+    if (DragOffset < -Threshold && CurrentPageIndex < PageList.length - 1) return CurrentPageIndex + 1;
     if (DragOffset > Threshold && CurrentPageIndex > 0) return CurrentPageIndex - 1;
     return CurrentPageIndex;
 }
@@ -382,18 +354,18 @@ function Navigation(ID) {
 
 function ResetGesture() {
     Dragging = false;
-    GestureAxis = null; GestureKind = null; GesturePointerID = null;
-    DragOffset = 0; PendingOffset = 0; DragVelocity = 0; DragLastAt = 0;
+    GestureAxis = GestureKind = GesturePointerID = null;
+    DragOffset = PendingOffset = DragVelocity = DragLastAt = 0;
     PagesElement.classList.remove('Dragging', 'Bounce');
 }
 
 function BeginGesture(X, Y, Kind, PointerID) {
     if (DragFrameID) { cancelAnimationFrame(DragFrameID); DragFrameID = 0; }
-    BounceYPages.forEach(Page => {
-        clearTimeout(SpringTimers.get(Page));
-        Page.classList.remove('BounceY');
-        Page.style.removeProperty('--bounce-ms');
-        Page.style.removeProperty('--page-pull');
+    BounceYPages.forEach(P => {
+        clearTimeout(SpringTimers.get(P));
+        P.classList.remove('BounceY');
+        P.style.removeProperty('--bounce-ms');
+        P.style.removeProperty('--page-pull');
     });
     BounceYPages.clear();
     ResetGesture();
@@ -406,15 +378,13 @@ function BeginGesture(X, Y, Kind, PointerID) {
 function MoveGesture(X, Y, Event, OnAxisLock) {
     if (!Dragging) return;
     if (GestureAxis === null) {
-        const DeltaX = X - GestureStartX, DeltaY = Y - GestureStartY;
-        const AbsX = Math.abs(DeltaX), AbsY = Math.abs(DeltaY);
+        const AbsX = Math.abs(X - GestureStartX), AbsY = Math.abs(Y - GestureStartY);
         if (AbsX < 10 && AbsY < 10) return;
         if (AbsY >= AbsX) {
             GestureAxis = 'y';
             Dragging = false;
             PagesElement.classList.remove('Dragging');
-            DragOffset = 0;
-            PendingOffset = 0;
+            DragOffset = PendingOffset = 0;
             RenderPages();
             return;
         }
@@ -451,19 +421,16 @@ function EndGesture(Commit, Element) {
         Element.releasePointerCapture(GesturePointerID);
     }
     if (DragFrameID) { cancelAnimationFrame(DragFrameID); DragFrameID = 0; DragOffset = PendingOffset; }
-    const Edge = GestureAxis === 'x' && (
-        (CurrentPageIndex === 0 && DragOffset > 0) ||
-        (CurrentPageIndex === PageList.length - 1 && DragOffset < 0));
-    const EdgeOffset = DragOffset;
-    const EdgeVelocity = DragVelocity;
+    const Edge = GestureAxis === 'x' && ((CurrentPageIndex === 0 && DragOffset > 0) || (CurrentPageIndex === PageList.length - 1 && DragOffset < 0));
+    const EdgeOffset = DragOffset, EdgeVelocity = DragVelocity;
     if (Commit && GestureAxis === 'x') SetActivePage(PageList[CommitTargetIndex()]);
     ResetGesture();
-    if (Edge) BounceBack(EdgeOffset, EdgeVelocity);
-    else RenderPages();
+    Edge ? BounceBack(EdgeOffset, EdgeVelocity) : RenderPages();
 }
 
 const SpringTimers = new WeakMap();
 const BounceYPages = new Set();
+
 function SettleSpring(Node, Class, Offset, Velocity, Reset) {
     if (Math.abs(Offset) < 2) { Reset(); return; }
     const Ms = BounceMs(Offset, Velocity);
@@ -482,98 +449,80 @@ function SettleSpring(Node, Class, Offset, Velocity, Reset) {
     }, Ms + 60));
 }
 
-function BounceBack(Offset, Velocity) {
-    SettleSpring(PagesElement, 'Bounce', Offset, Velocity, RenderPages);
-}
+const BounceBack = (Offset, Velocity) => SettleSpring(PagesElement, 'Bounce', Offset, Velocity, RenderPages);
 
 function BounceMs(Offset, Velocity) {
-    const Outward = Velocity && Math.sign(Velocity) === Math.sign(Offset)
-        ? Math.min(180, Math.abs(Velocity) * 140)
-        : 0;
+    const Outward = Velocity && Math.sign(Velocity) === Math.sign(Offset) ? Math.min(180, Math.abs(Velocity) * 140) : 0;
     return Math.round(Math.min(700, Math.max(300, 320 + Math.abs(Offset) * 4 + Outward)));
 }
 
 const BounceEase = (() => {
     const Samples = 48, Zeta = 0.52, Omega = 26, Span = 0.62;
     const Wd = Omega * Math.sqrt(1 - Zeta * Zeta);
-    const Points = [];
-    for (let I = 0; I <= Samples; I++) {
-        const T = (I / Samples) * Span;
-        Points.push(1 - Math.exp(-Zeta * Omega * T) * (Math.cos(Wd * T) + (Zeta * Omega / Wd) * Math.sin(Wd * T)));
-    }
+    const Points = Array.from({ length: Samples + 1 }, (_, I) => {
+        const t = (I / Samples) * Span;
+        return 1 - Math.exp(-Zeta * Omega * t) * (Math.cos(Wd * t) + (Zeta * Omega / Wd) * Math.sin(Wd * t));
+    });
     const End = Points[Points.length - 1];
-    return `linear(${Points.map(Value => (Value / End).toFixed(3)).join(', ')})`;
+    return `linear(${Points.map(V => (V / End).toFixed(3)).join(', ')})`;
 })();
 document.documentElement.style.setProperty('--bounce-ease', BounceEase);
-function RubberBand(Raw, Limit) {
-    return Math.sign(Raw) * Limit * (1 - 1 / (1 + Math.abs(Raw) / Limit));
-}
+
+const RubberBand = (Raw, Limit) => Math.sign(Raw) * Limit * (1 - 1 / (1 + Math.abs(Raw) / Limit));
 
 let PullPage = null, PullStartY = 0, PullOffset = 0, PullActive = false;
-let PullFrameID = 0, PullPending = 0;
-let PullLastY = 0, PullLastAt = 0, PullVelocity = 0;
-let LastScrollAt = 0;
+let PullFrameID = 0, PullPending = 0, PullLastY = 0, PullLastAt = 0, PullVelocity = 0, LastScrollAt = 0;
 PagesElement.addEventListener('scroll', () => { LastScrollAt = performance.now(); }, { passive: true, capture: true });
 
-function PullBegin(Page, Y) {
-    if (Page) {
-        clearTimeout(SpringTimers.get(Page));
-        Page.classList.remove('BounceY');
-        BounceYPages.delete(Page);
+function PullBegin(P, Y) {
+    if (P) {
+        clearTimeout(SpringTimers.get(P));
+        P.classList.remove('BounceY');
+        BounceYPages.delete(P);
     }
-    PullPage = Page; PullStartY = Y; PullOffset = 0; PullActive = false;
-    PullLastY = Y; PullLastAt = 0; PullVelocity = 0;
+    PullPage = P; PullStartY = PullLastY = Y;
+    PullOffset = PullLastAt = PullVelocity = 0;
+    PullActive = false;
 }
 
 function PullMove(E, Y) {
     if (!PullPage || GestureAxis !== 'y' || GestureKind !== 'touch') return;
-    const Page = PullPage;
-    const Now = performance.now();
+    const P = PullPage, Now = performance.now();
     if (!PullActive) {
         const Delta = Y - PullStartY;
-        const AtTop = Page.scrollTop <= 0;
-        const AtBottom = Page.scrollTop + Page.clientHeight >= Page.scrollHeight - 1;
-        const Idle = Now - LastScrollAt > 140;
-        if (Idle && ((Delta > 0 && AtTop) || (Delta < 0 && AtBottom))) PullActive = true;
+        const AtTop = P.scrollTop <= 0;
+        const AtBottom = P.scrollTop + P.clientHeight >= P.scrollHeight - 1;
+        if (Now - LastScrollAt > 140 && ((Delta > 0 && AtTop) || (Delta < 0 && AtBottom))) PullActive = true;
         else { PullStartY = Y; return; }
     }
     const Raw = Y - PullStartY;
     if ((Raw > 0 && PullOffset < 0) || (Raw < 0 && PullOffset > 0)) {
-        PullActive = false; PullStartY = Y; PullOffset = 0; PullLastAt = 0; PullVelocity = 0;
+        PullActive = false; PullStartY = Y; PullOffset = PullLastAt = PullVelocity = 0;
         if (PullFrameID) { cancelAnimationFrame(PullFrameID); PullFrameID = 0; }
-        Page.style.setProperty('--page-pull', '0px');
+        P.style.setProperty('--page-pull', '0px');
         return;
     }
-    const Limit = Math.max(56, Page.clientHeight * EdgeLimitRatio);
     if (PullLastAt && Now > PullLastAt) PullVelocity = (Y - PullLastY) / (Now - PullLastAt);
     PullLastY = Y; PullLastAt = Now;
-    PullOffset = RubberBand(Raw, Limit);
-    Page.classList.add('Pulling');
-    PullPending = PullOffset;
+    PullPending = PullOffset = RubberBand(Raw, Math.max(56, P.clientHeight * EdgeLimitRatio));
+    P.classList.add('Pulling');
     if (!PullFrameID) {
         PullFrameID = requestAnimationFrame(() => {
             PullFrameID = 0;
-            if (!PullActive || !PullPage) return;
-            PullPage.style.setProperty('--page-pull', `${PullPending}px`);
+            if (PullActive && PullPage) PullPage.style.setProperty('--page-pull', `${PullPending}px`);
         });
     }
     if (E.cancelable) E.preventDefault();
 }
 
 function PullEnd() {
-    const Page = PullPage;
-    const Active = PullActive;
-    const Offset = PullOffset;
-    const Velocity = PullVelocity;
-    PullPage = null; PullActive = false; PullOffset = 0; PullVelocity = 0;
+    const P = PullPage, Active = PullActive, Offset = PullOffset, Velocity = PullVelocity;
+    PullPage = null; PullActive = false; PullOffset = PullVelocity = 0;
     if (PullFrameID) { cancelAnimationFrame(PullFrameID); PullFrameID = 0; }
-    if (!Page) return;
-    Page.classList.remove('Pulling');
-    if (!Active) {
-        Page.style.setProperty('--page-pull', '0px');
-        return;
-    }
-    SettleSpring(Page, 'BounceY', Offset, Velocity, () => Page.style.setProperty('--page-pull', '0px'));
+    if (!P) return;
+    P.classList.remove('Pulling');
+    if (!Active) { P.style.setProperty('--page-pull', '0px'); return; }
+    SettleSpring(P, 'BounceY', Offset, Velocity, () => P.style.setProperty('--page-pull', '0px'));
 }
 
 function SetupGestureListeners() {
@@ -582,92 +531,62 @@ function SetupGestureListeners() {
         if (DropdownOwnsGesture(E.target)) return;
         BeginGesture(E.clientX, E.clientY, 'pointer', E.pointerId);
     });
-
     PagesElement.addEventListener('pointermove', E => {
         if (GestureKind !== 'pointer' || E.pointerId !== GesturePointerID) return;
         MoveGesture(E.clientX, E.clientY, E, () => {
             if (!E.currentTarget.hasPointerCapture(E.pointerId)) E.currentTarget.setPointerCapture(E.pointerId);
         });
     }, { passive: false });
-
     PagesElement.addEventListener('pointerup', E => { if (E.pointerId === GesturePointerID) EndGesture(true, E.currentTarget); });
     PagesElement.addEventListener('pointercancel', E => { if (E.pointerId === GesturePointerID) EndGesture(false, E.currentTarget); });
-
     PagesElement.addEventListener('touchstart', E => {
-        if (DropdownOwnsGesture(E.target)) return;
-        if (E.touches.length === 1) {
-            BeginGesture(E.touches[0].screenX, E.touches[0].screenY, 'touch', null);
-            PullBegin(E.target.closest ? E.target.closest('.Page') : null, E.touches[0].clientY);
-        }
+        if (DropdownOwnsGesture(E.target) || E.touches.length !== 1) return;
+        BeginGesture(E.touches[0].screenX, E.touches[0].screenY, 'touch', null);
+        PullBegin(E.target.closest?.('.Page') || null, E.touches[0].clientY);
     }, { passive: true });
-
     PagesElement.addEventListener('touchmove', E => {
         if (GestureKind === 'touch' && E.touches.length === 1) {
             MoveGesture(E.touches[0].screenX, E.touches[0].screenY, E, null);
             PullMove(E, E.touches[0].clientY);
         }
     }, { passive: false });
-
     PagesElement.addEventListener('touchend', E => {
         if (GestureKind === 'touch' && E.touches.length === 0) { EndGesture(true, E.currentTarget); PullEnd(); }
     });
     PagesElement.addEventListener('touchcancel', E => {
         if (GestureKind === 'touch') { EndGesture(false, E.currentTarget); PullEnd(); }
     });
-
     document.addEventListener('dragstart', E => E.preventDefault());
-
     document.getElementById('Navigation').addEventListener('click', E => {
         const Button = E.target.closest('.NavigationBar, .NavigationBarActive');
         if (Button?.dataset.page) Navigation(Button.dataset.page);
     });
-
 }
 
-const Environment = [
-    ['Brand', 'Brand'],
-    ['Model', 'Model'],
-    ['Android', 'Android'],
-    ['Kernel', 'Kernel'],
-    ['Architecture', 'Architecture'],
-];
-
-const Vendor = [
-    ['Vendor', 'Vendor', '[ "$(resetprop ro.product.device)" = "fog" ] && { grep -q "VinNet" /vendor/etc/wifi/WCNSS_qcom_cfg.ini 2>/dev/null && echo Mounted || echo Unmounted; } || echo "Unsupported"'],
-];
+const Environment = [['Brand', 'Brand'], ['Model', 'Model'], ['Android', 'Android'], ['Kernel', 'Kernel'], ['Architecture', 'Architecture']];
+const Vendor = [['Vendor', 'Vendor', '[ "$(resetprop ro.product.device)" = "fog" ] && { grep -q "VinNet" /vendor/etc/wifi/WCNSS_qcom_cfg.ini 2>/dev/null && echo Mounted || echo Unmounted; } || echo "Unsupported"']];
 
 let InfoLoaded = false, InfoRetried = false, InfoRequest = null;
-
-function LoadInfo() {
-    if (!InfoRequest) InfoRequest = LoadInfoData().finally(() => { InfoRequest = null; });
-    return InfoRequest;
-}
+const LoadInfo = () => InfoRequest ??= LoadInfoData().finally(() => { InfoRequest = null; });
 
 async function LoadInfoData() {
     let Data = await FetchData();
-    for (let Retry = 0; !Data && Retry < 2; Retry++) {
-        await Sleep(1000);
-        Data = await FetchData();
-    }
+    for (let Retry = 0; !Data && Retry < 2; Retry++) { await Sleep(1000); Data = await FetchData(); }
     if (Data) InfoLoaded = true;
-    requestAnimationFrame(() => {
-        RenderEnvironment(Data);
-        RenderMetadata(Data);
-    });
+    requestAnimationFrame(() => { RenderEnvironment(Data); RenderMetadata(Data); });
     ExecFields(Vendor);
 }
 
 function RenderEnvironment(Data) {
     for (const [ID, Key] of [...Environment, ['Root', 'Root']]) {
-        const Value = (Data && Data[Key]) || '—';
+        const Value = Data?.[Key] || '—';
         const Element = GetElement(ID);
         const Next = ID === 'Root' && Value === 'Unknown' ? '—' : Value;
         if (Element && Element.textContent !== Next) Element.textContent = Next;
     }
 }
 
-let ProcessValue = null;
-let DaemonChecked = false;
+let ProcessValue = null, DaemonChecked = false;
 
 async function EnsureDaemon() {
     if (DaemonChecked) return;
@@ -685,7 +604,7 @@ function EnsureProcessOverlay() {
     if (!Overlay) {
         Overlay = document.createElement('div');
         Overlay.className = 'ProcessOverlay';
-        Overlay.innerHTML = `<span class="ProcessDot"></span><span class="ProcessLabel">PID</span><span class="ProcessValue" id="ProcessID">—</span>`;
+        Overlay.innerHTML = '<span class="ProcessDot"></span><span class="ProcessLabel">PID</span><span class="ProcessValue" id="ProcessID">—</span>';
         BannerWrap.appendChild(Overlay);
     }
     ProcessValue = Overlay.querySelector('#ProcessID');
@@ -696,20 +615,18 @@ function SetProcessPID(PID) {
     if (!EnsureProcessOverlay()) return;
     const Next = PID || '—';
     if (ProcessValue.textContent !== Next) ProcessValue.textContent = Next;
-    const Overlay = ProcessValue.closest('.ProcessOverlay');
-    const State = PID ? 'on' : 'off';
+    const Overlay = ProcessValue.closest('.ProcessOverlay'), State = PID ? 'on' : 'off';
     if (Overlay && Overlay.dataset.state !== State) Overlay.dataset.state = State;
 }
 
 let LastMonitor = { Latency: null, Jitter: null, Loss: null };
-let LastSampleAt = 0;
-let LastBeatAt = 0;
-let MonitorUnusable = false;
+let LastSampleAt = 0, LastBeatAt = 0, MonitorUnusable = false, MonitorRequest = null, MonitorWarm = false;
 
 function SetMonitorValue(ID, Value, Color, Unit = ' ms') {
     const Element = GetElement(ID);
-    const Next = (Value == null || Value === '—') ? '—' : Value + Unit;
-    const NextColor = (Value == null || Value === '—') ? '' : Color(Value);
+    const Empty = Value == null || Value === '—';
+    const Next = Empty ? '—' : Value + Unit;
+    const NextColor = Empty ? '' : Color(Value);
     if (Element.style.color !== NextColor) Element.style.color = NextColor;
     if (Element.textContent === Next) return;
     Element.style.opacity = '0.3';
@@ -725,19 +642,10 @@ function ApplyMonitor(Data) {
     SetMonitorValue('Loss', Data.Loss, LossColor, '%');
 }
 
-let MonitorRequest = null;
-function FetchMonitor() {
-    if (!MonitorRequest) MonitorRequest = SampleMonitor().finally(() => { MonitorRequest = null; });
-    return MonitorRequest;
-}
-
-let MonitorWarm = false;
+const FetchMonitor = () => MonitorRequest ??= SampleMonitor().finally(() => { MonitorRequest = null; });
 
 async function SampleMonitor() {
-    let Raw = '';
-    let Cached = null;
-    let PidRaw = '';
-    let Fresh = false;
+    let Raw = '', Cached = null, PidRaw = '', Fresh = false;
     const Attempts = MonitorWarm || typeof window.ksu?.exec !== 'function' ? 1 : 5;
     for (let Attempt = 0; Attempt < Attempts; Attempt++) {
         try {
@@ -748,19 +656,17 @@ async function SampleMonitor() {
         PidRaw = Split === -1 ? '' : Raw.slice(Split + 4).trim();
         Cached = null;
         if (JsonRaw) {
-            try { Cached = JSON.parse(JsonRaw); }
-            catch (Err) { Log('Monitor', `${Err || 'parse failed'}`); }
+            try { Cached = JSON.parse(JsonRaw); } catch (Err) { Log('Monitor', `${Err || 'parse failed'}`); }
         }
-        const Age = Cached && Cached.Timestamp ? Date.now() / 1000 - Cached.Timestamp : null;
+        const Age = Cached?.Timestamp ? Date.now() / 1000 - Cached.Timestamp : null;
         Fresh = Age != null && Age >= 0 && Age <= 30;
         if (Fresh) break;
         await Sleep(200);
     }
     MonitorWarm = true;
-    LastSampleAt = performance.now();
-    LastBeatAt = LastSampleAt;
+    LastSampleAt = LastBeatAt = performance.now();
     SetProcessPID(PidRaw);
-    if (Cached && Cached.Latency != null && Fresh) {
+    if (Cached?.Latency != null && Fresh) {
         MonitorUnusable = false;
         ApplyMonitor(Cached);
         return;
@@ -773,6 +679,7 @@ async function SampleMonitor() {
 }
 
 let LiveTickInterval = null;
+
 function Beat() {
     if (LastBeatAt && performance.now() - LastBeatAt < 3000) return;
     LastBeatAt = performance.now();
@@ -780,6 +687,7 @@ function Beat() {
         .then(Raw => SetProcessPID(String(Raw || '').trim()))
         .catch(Err => Log('ProcessID', `beat | ${Err || 'failed'}`));
 }
+
 function LiveTick() {
     if (CurrentPageID === 'Dashboard') {
         if (!(LastSampleAt && performance.now() - LastSampleAt < 3000)) {
@@ -797,99 +705,79 @@ function LiveTick() {
         }
     }
 }
-function StartLiveTicker() {
-    if (!LiveTickInterval) LiveTickInterval = setInterval(LiveTick, 5000);
-}
 
-function StopLiveTicker() {
-    if (LiveTickInterval) { clearInterval(LiveTickInterval); LiveTickInterval = null; }
-}
+const StartLiveTicker = () => { if (!LiveTickInterval) LiveTickInterval = setInterval(LiveTick, 5000); };
+const StopLiveTicker = () => { if (LiveTickInterval) { clearInterval(LiveTickInterval); LiveTickInterval = null; } };
 
 const Tweaks = {
-    "IP Reach Disconnect": {
+    'IP Reach Disconnect': {
         Label: 'Disable IP Reach Disconnect', Icon: 'Monitor,IPReachDisconnect', Category: 'Gaming',
         Description: 'Stops Wi-Fi from dropping out when the network is unstable.',
         CheckCommand: `sh ${Service} check 'IP Reach Disconnect'`, Expect: 'false', ONLabel: 'Disabled', OFFLabel: 'Enabled',
     },
-    "QDISC": {
+    QDISC: {
         Label: 'Optimize QDISC', Icon: 'QDISC', Category: 'Gaming',
         Description: 'Splits traffic across several paths and prioritizes small packets so large transfers do not hold them back.',
         Type: 'select', HasInterfaces: true,
         Options: {
-            pfifo_fast: { Label: 'pfifo_fast' },
-            fq_codel: { Label: 'fq_codel' },
-            cake: { Label: 'cake' },
-            fq: { Label: 'fq' },
-            sfq: { Label: 'sfq' },
-            codel: { Label: 'codel' },
-            pie: { Label: 'pie' },
-            fq_pie: { Label: 'fq_pie' },
-            hhf: { Label: 'hhf' },
-            sfb: { Label: 'sfb' },
+            pfifo_fast: { Label: 'pfifo_fast' }, fq_codel: { Label: 'fq_codel' }, cake: { Label: 'cake' },
+            fq: { Label: 'fq' }, sfq: { Label: 'sfq' }, codel: { Label: 'codel' },
+            pie: { Label: 'pie' }, fq_pie: { Label: 'fq_pie' }, hhf: { Label: 'hhf' }, sfb: { Label: 'sfb' },
         },
         CheckCommand: `sh ${Service} check QDISC`,
     },
-    "Wi-Fi Force Low Latency Mode": {
+    'Wi-Fi Force Low Latency Mode': {
         Label: 'Enable Wi-Fi Force Low Latency Mode', Icon: 'Wi-FiForceLowLatencyMode', Category: 'Gaming',
         Description: 'Enables Android built-in low-latency Wi-Fi mode, falling back to hi-perf mode when unsupported.',
         CheckCommand: `sh ${Service} check 'Wi-Fi Force Low Latency Mode'`,
         Expect: ['2', '3'], ONLabel: 'Enabled', OFFLabel: 'Disabled',
     },
-    "Network Avoid Bad Wi-Fi & Mobile Data Always ON": {
+    'Network Avoid Bad Wi-Fi & Mobile Data Always ON': {
         Label: 'Disable Network Avoid Bad Wi-Fi & Mobile Data Always ON', Icon: 'NetworkAvoidBadWi-Fi&MobileDataAlwaysON', Category: 'Gaming',
         Description: 'Keeps the phone on Wi-Fi even when the signal drops, and stops background mobile data from disrupting it.',
         CheckCommand: '[ "$(settings get global network_avoid_bad_wifi)" = "0" ] && [ "$(settings get global mobile_data_always_on)" = "0" ] && echo 0 || echo 1',
         Expect: '0', ONLabel: 'Disabled', OFFLabel: 'Enabled',
     },
-    "BLE Scan Always Enabled": {
+    'BLE Scan Always Enabled': {
         Label: 'Disable BLE Scan Always Enabled', Icon: 'BLEScanAlwaysEnabled', Category: 'Gaming',
         Description: 'Reduces jitter and ping spikes when gaming on a 2.4 GHz Wi-Fi network.',
         CheckCommand: 'settings get global ble_scan_always_enabled', Expect: '0', ONLabel: 'Disabled', OFFLabel: 'Enabled',
     },
-    "Wi-Fi Scan Throttle": {
+    'Wi-Fi Scan Throttle': {
         Label: 'Enable Wi-Fi Scan Throttle', Icon: 'Wi-FiScanThrottle', Category: 'Gaming',
         Description: 'Limits background Wi-Fi scanning to save battery and keep ping stable.',
         CheckCommand: 'settings get global wifi_scan_throttle_enabled', Expect: '1', ONLabel: 'Enabled', OFFLabel: 'Disabled',
     },
-    "Optimize NetDev": {
+    'Optimize NetDev': {
         Label: 'Optimize NetDev', Icon: 'OptimizeNetworkDevice', Category: 'Multitasking',
         Description: 'Raises the kernel packet budget so networking keeps up during heavy multitasking.',
         Type: 'group', Children: ['NetDev Max Backlog', 'NetDev Budget + Budget Usecs'],
     },
-    "NetDev Max Backlog": {
+    'NetDev Max Backlog': {
         Label: 'Max Backlog', Parent: 'Optimize NetDev', Type: 'select', Plain: true,
         Options: {
-            1000: { Label: '1000' },
-            2000: { Label: '2000' },
-            4000: { Label: '4000' },
-            8000: { Label: '8000' },
-            10000: { Label: '10000' },
+            1000: { Label: '1000' }, 2000: { Label: '2000' }, 4000: { Label: '4000' },
+            8000: { Label: '8000' }, 10000: { Label: '10000' },
         },
         CheckCommand: `sh ${Service} check 'NetDev Max Backlog'`,
     },
-    "NetDev Budget + Budget Usecs": {
+    'NetDev Budget + Budget Usecs': {
         Label: 'Budget + Budget Usecs', Parent: 'Optimize NetDev', Type: 'select', Plain: true,
         Options: {
-            '300+2000': { Label: '300 + 2000' },
-            '600+4000': { Label: '600 + 4000' },
-            '1200+8000': { Label: '1200 + 8000' },
+            '300+2000': { Label: '300 + 2000' }, '600+4000': { Label: '600 + 4000' }, '1200+8000': { Label: '1200 + 8000' },
         },
         CheckCommand: `sh ${Service} check 'NetDev Budget + Budget Usecs'`,
     },
-    "TCP Slow Start After Idle": {
+    'TCP Slow Start After Idle': {
         Label: 'Disable TCP Slow Start After Idle', Icon: 'TCPSlowStartAfterIdle', Category: 'Multitasking',
         Description: 'Stops TCP from resetting after idle, so speed recovers right away.',
         CheckCommand: `sh ${Service} check 'TCP Slow Start After Idle'`, Expect: '0', ONLabel: 'Disabled', OFFLabel: 'Enabled',
-    }
+    },
 };
 
-let TweakQueue = Promise.resolve();
-let CurrentUnsupported = new Set();
-const Preferences = new Map();
-const BootLiveState = new Map();
+let TweakQueue = Promise.resolve(), CurrentUnsupported = new Set(), BootStatus = null;
+const Preferences = new Map(), BootLiveState = new Map(), BootSettings = new Map();
 const RuntimeState = { profile: '', package: '', applied: '' };
-const BootSettings = new Map();
-let BootStatus = null;
 const SelectDevMaps = new Map(), SelectIfaces = new Map(), SelectChoices = new Map();
 const SelectDirty = new Set(), SelectRefreshing = new Set(), PendingApplies = new Set();
 
@@ -900,18 +788,20 @@ function ClassifyInterface(Name) {
     return { Label: Name, Icon: 'network' };
 }
 
+const InterfaceIcons = {
+    wifi: 'M12 4C7.31 4 3.07 5.9 0 8.98L12 21 24 8.98C20.93 5.9 16.69 4 12 4z',
+    cellular: 'M2 22h20V2z',
+    ethernet: 'M3 8h18v8H3zm3 2v4h2v-4zm4 0v4h2v-4zm4 0v4h2v-4z',
+    all: 'M4 6h16v2H4zm0 5h16v2H4zm0 5h16v2H4z',
+    network: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z',
+};
+
 function RenderInterfaceChip(Target, Name, IconName) {
     const Chip = document.createElement('button');
     Chip.type = 'button';
     Chip.className = 'TweakChip' + (Target === 'all' ? ' TweakChipActive' : '');
     Chip.dataset.target = Target;
-    let SvgHtml = '';
-    if (IconName === 'wifi') SvgHtml = '<svg viewBox="0 0 24 24"><path d="M12 4C7.31 4 3.07 5.9 0 8.98L12 21 24 8.98C20.93 5.9 16.69 4 12 4z"/></svg>';
-    else if (IconName === 'cellular') SvgHtml = '<svg viewBox="0 0 24 24"><path d="M2 22h20V2z"/></svg>';
-    else if (IconName === 'ethernet') SvgHtml = '<svg viewBox="0 0 24 24"><path d="M3 8h18v8H3zm3 2v4h2v-4zm4 0v4h2v-4zm4 0v4h2v-4z"/></svg>';
-    else if (IconName === 'all') SvgHtml = '<svg viewBox="0 0 24 24"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h16v2H4z"/></svg>';
-    else SvgHtml = '<svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z"/></svg>';
-    Chip.innerHTML = SvgHtml;
+    Chip.innerHTML = `<svg viewBox="0 0 24 24"><path d="${InterfaceIcons[IconName] || InterfaceIcons.network}"/></svg>`;
     const Label = document.createElement('span');
     Label.textContent = Name;
     Chip.appendChild(Label);
@@ -924,8 +814,7 @@ async function ProbeSelect(Tweak) {
     try {
         QdiscProbe ??= await CheckExec(`sh ${Service} probe-qdisc`);
         const Accepted = new Set(QdiscProbe.split('\n').map(S => S.trim()).filter(Boolean));
-        if (!Accepted.size) return [];
-        return Keys.filter(K => K === 'pfifo_fast' || Accepted.has(K));
+        return Accepted.size ? Keys.filter(K => K === 'pfifo_fast' || Accepted.has(K)) : [];
     } catch (Err) {
         Log('Probe', `${Tweak.Label || 'select'} | ${Err || 'failed'}`);
         return [];
@@ -936,7 +825,7 @@ function UpdateSelectDisplay(Select, Tweak, Value) {
     Select.dataset.current = Value;
     const Choices = SelectChoices.get(Select.dataset.tweakId) || [];
     Select.classList.toggle('TweakSelectStatic', Choices.filter(Key => Key !== Value).length === 0);
-    const Label = Value === 'custom' ? T('Custom') : (Tweak.Options[Value] ? Tweak.Options[Value].Label : Value);
+    const Label = Value === 'custom' ? T('Custom') : (Tweak.Options[Value]?.Label ?? Value);
     Select.querySelector('.TweakSelectValue').textContent = Label;
     for (const Item of Select.querySelectorAll('.TweakSelectItem')) {
         Item.classList.toggle('TweakSelectCurrent', Item.dataset.value === Value);
@@ -946,8 +835,7 @@ function UpdateSelectDisplay(Select, Tweak, Value) {
 
 function CloseSelectMenus() {
     for (const Select of document.querySelectorAll('.TweakSelect.TweakSelectOpen')) {
-        Select.classList.remove('TweakSelectOpen');
-        Select.classList.remove('TweakSelectUp');
+        Select.classList.remove('TweakSelectOpen', 'TweakSelectUp');
         Select.querySelector('.TweakSelectMenu').hidden = true;
         Select.querySelector('.TweakSelectField').setAttribute('aria-expanded', 'false');
     }
@@ -972,7 +860,7 @@ function SyncSelectMenu(Select) {
 
 function ComputeAll(ID, DevMap) {
     const Ifaces = SelectIfaces.get(ID);
-    const Names = (Ifaces && Ifaces.length ? Ifaces : Object.keys(DevMap).filter(Key => Key !== 'all')).filter(Name => DevMap[Name]);
+    const Names = (Ifaces?.length ? Ifaces : Object.keys(DevMap).filter(Key => Key !== 'all')).filter(Name => DevMap[Name]);
     const Values = Names.map(Name => DevMap[Name]);
     if (!Values.length) return '';
     return Values.every(Value => Value === Values[0]) ? Values[0] : 'custom';
@@ -1032,13 +920,13 @@ async function CheckTweaks() {
     await Promise.all(Object.entries(Tweaks).map(async ([ID, Tweak]) => {
         if (!Tweak.CheckCommand) return;
         const Cmd = Tweak.CheckCommand;
-        let Out;
         try {
-            Out = BootLiveState.has(ID) ? BootLiveState.get(ID) : await CheckExec(Cmd);
+            const Out = BootLiveState.has(ID) ? BootLiveState.get(ID) : await CheckExec(Cmd);
             if (!Out) { Unsupported.add(ID); Log(`Check:${ID}`, `no output | cmd=${Cmd}`); return; }
             const Text = String(Out).trim();
-            if (Tweak.Type === 'select') LiveState.set(ID, Tweak.Plain ? { all: Text } : ParseSelectOutput(ID, Out));
-            else LiveState.set(ID, [].concat(Tweak.Expect).some(E => Text.split(/\s+/).includes(E)));
+            LiveState.set(ID, Tweak.Type === 'select'
+                ? (Tweak.Plain ? { all: Text } : ParseSelectOutput(ID, Out))
+                : [].concat(Tweak.Expect).some(E => Text.split(/\s+/).includes(E)));
         } catch (Err) {
             Unsupported.add(ID);
             Log(`Check:${ID}`, `cmd=${Cmd} | ${Err || 'unknown error'}`);
@@ -1065,37 +953,33 @@ async function CheckTweaks() {
 }
 
 function MergeSelectPrefs(ID, Tweak, LiveMap) {
-    const Map = { ...(LiveMap || {}) };
-    if (!Tweak.HasInterfaces) {
-        const Stored = Preferences.get(ID);
-        if (typeof Stored === 'string' && Stored) Map.all = Stored;
-        return Map;
-    }
+    const MapObj = { ...(LiveMap || {}) };
     const Stored = Preferences.get(ID);
+    if (!Tweak.HasInterfaces) {
+        if (typeof Stored === 'string' && Stored) MapObj.all = Stored;
+        return MapObj;
+    }
     let Found = false;
     if (typeof Stored === 'string' && Stored) {
-        for (const Key of Object.keys(Map)) if (Key !== 'all') Map[Key] = Stored;
+        for (const Key of Object.keys(MapObj)) if (Key !== 'all') MapObj[Key] = Stored;
         Found = true;
     }
     for (const [Key, Value] of Preferences) {
         if (!Key.startsWith(ID + ':') || typeof Value !== 'string' || !Value) continue;
         const Dev = Key.slice(ID.length + 1);
         if (!Dev) continue;
-        Map[Dev] = Value;
+        MapObj[Dev] = Value;
         Found = true;
     }
     if (Found) {
-        const Computed = ComputeAll(ID, Map);
-        Map.all = Computed || (typeof Stored === 'string' && Stored ? Stored : Map.all || '');
+        const Computed = ComputeAll(ID, MapObj);
+        MapObj.all = Computed || (typeof Stored === 'string' && Stored ? Stored : MapObj.all || '');
     }
-    return Map;
+    return MapObj;
 }
 
 function RecordSelectPreference(ID, Tweak, Value, Target) {
-    if (Tweak.HasInterfaces && Target !== 'all') {
-        Preferences.set(`${ID}:${Target}`, Value);
-        return;
-    }
+    if (Tweak.HasInterfaces && Target !== 'all') { Preferences.set(`${ID}:${Target}`, Value); return; }
     for (const Key of [...Preferences.keys()]) if (Key.startsWith(ID + ':')) Preferences.delete(Key);
     Preferences.set(ID, Value);
 }
@@ -1108,8 +992,7 @@ function MergeDisplayState(LiveState) {
         Display.set(ID, MergeSelectPrefs(ID, Tweak, Live && typeof Live === 'object' ? Live : {}));
     }
     for (const [ID, Value] of LiveState) {
-        const Tweak = Tweaks[ID];
-        if (Tweak && Tweak.Type === 'select') continue;
+        if (Tweaks[ID]?.Type === 'select') continue;
         Display.set(ID, Value);
     }
     for (const [ID, Value] of Preferences) {
@@ -1130,17 +1013,18 @@ function CreateSelectItem(Key, Label) {
     return Item;
 }
 
-function SetSelectLocked(Select, Locked) {
-    Select.classList.toggle('TweakSelectDisabled', Locked);
-    Select.querySelector('.TweakSelectField').disabled = Locked;
+function SetSelectDisabled(Select, Disabled) {
+    if (!Select) return;
+    Select.classList.toggle('TweakSelectDisabled', Disabled);
+    Select.querySelector('.TweakSelectField').disabled = Disabled;
 }
+const SetSelectLocked = SetSelectDisabled;
 
 function FillTweakSelect(Select, ID, Tweak, Value, Unsupported, Keys) {
     Select.id = 'Tweak-' + ID;
     Select.dataset.tweakId = ID;
     Select.dataset.target = 'all';
-    const Menu = Select.querySelector('.TweakSelectMenu');
-    Menu.replaceChildren(...Keys.map(Key => CreateSelectItem(Key, Tweak.Options[Key].Label)));
+    Select.querySelector('.TweakSelectMenu').replaceChildren(...Keys.map(Key => CreateSelectItem(Key, Tweak.Options[Key].Label)));
     SelectChoices.set(ID, Keys);
     UpdateSelectDisplay(Select, Tweak, Value);
     SetSelectLocked(Select, Unsupported || PendingApplies.has(ID));
@@ -1150,7 +1034,7 @@ function FillTweakSelect(Select, ID, Tweak, Value, Unsupported, Keys) {
 function CreateTweakSelect(ID, Tweak, Value, Unsupported, Keys) {
     const Select = document.createElement('div');
     Select.className = 'TweakSelect';
-    Select.innerHTML = `<button type="button" class="TweakSelectField" aria-haspopup="listbox" aria-expanded="false"><span class="TweakSelectValue"></span><svg class="TweakSelectChevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg></button><div class="TweakSelectMenu" hidden></div>`;
+    Select.innerHTML = '<button type="button" class="TweakSelectField" aria-haspopup="listbox" aria-expanded="false"><span class="TweakSelectValue"></span><svg class="TweakSelectChevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg></button><div class="TweakSelectMenu" hidden></div>';
     return FillTweakSelect(Select, ID, Tweak, Value, Unsupported, Keys);
 }
 
@@ -1185,6 +1069,7 @@ function RenderTweakCards(State) {
         Description.textContent = T(Tweak.Description);
         const Warn = CreateWarn(ID);
         if (Warn) Card.querySelector('.TweakBody').appendChild(Warn);
+
         if (Tweak.Type === 'group') {
             Card.querySelector('.Switch').remove();
             Card.querySelector('.TweakSelect').remove();
@@ -1202,8 +1087,7 @@ function RenderTweakCards(State) {
                 Row.appendChild(ChildName);
                 const DevMap = ReadDevMap(ChildID);
                 SelectDevMaps.set(ChildID, DevMap);
-                const Keys = SelectOptions.get(ChildID) || Object.keys(Child.Options);
-                Row.appendChild(CreateTweakSelect(ChildID, Child, DevMap.all || '—', Unsupported.has(ChildID), Keys));
+                Row.appendChild(CreateTweakSelect(ChildID, Child, DevMap.all || '—', Unsupported.has(ChildID), SelectOptions.get(ChildID) || Object.keys(Child.Options)));
                 const ChildWarn = CreateWarn(ChildID);
                 if (ChildWarn) Row.appendChild(ChildWarn);
                 Group.appendChild(Row);
@@ -1212,38 +1096,33 @@ function RenderTweakCards(State) {
             Container.appendChild(Card);
             continue;
         }
-        const Input = Card.querySelector('Input');
+
+        const Input = Card.querySelector('input');
         if (Tweak.Type === 'select') {
             Input.closest('.Switch').style.display = 'none';
             const Select = Card.querySelector('.TweakSelect');
             Select.hidden = false;
-
             const DevMap = ReadDevMap(ID);
             SelectDevMaps.set(ID, DevMap);
-
             if (Tweak.HasInterfaces) {
                 const ChipsContainer = Card.querySelector('.TweakChips');
                 const Ifaces = SelectIfaces.get(ID) || [];
                 if (ChipsContainer && Ifaces.length > 0) {
                     ChipsContainer.hidden = false;
-                    ChipsContainer.replaceChildren();
-                    ChipsContainer.appendChild(RenderInterfaceChip('all', T('All'), 'all'));
-                    for (const Dev of Ifaces) {
-                        const Info = ClassifyInterface(Dev);
-                        ChipsContainer.appendChild(RenderInterfaceChip(Dev, Info.Label, Info.Icon));
-                    }
+                    ChipsContainer.replaceChildren(
+                        RenderInterfaceChip('all', T('All'), 'all'),
+                        ...Ifaces.map(Dev => { const Info = ClassifyInterface(Dev); return RenderInterfaceChip(Dev, Info.Label, Info.Icon); })
+                    );
                 }
             }
-
-            const Keys = SelectOptions.get(ID) || Object.keys(Tweak.Options);
-            FillTweakSelect(Select, ID, Tweak, DevMap.all || '—', Unsupported.has(ID), Keys);
+            FillTweakSelect(Select, ID, Tweak, DevMap.all || '—', Unsupported.has(ID), SelectOptions.get(ID) || Object.keys(Tweak.Options));
             Container.appendChild(Card);
             continue;
         }
+
         Input.id = 'Tweak-' + ID;
         Input.setAttribute('aria-label', Tweak.Label || ID);
-        const Known = DisplayState.has(ID);
-        const Stored = DisplayState.get(ID);
+        const Known = DisplayState.has(ID), Stored = DisplayState.get(ID);
         Input.checked = Known ? (Stored === true || Stored === 'ON') : false;
         Input.indeterminate = !Known;
         Input.disabled = Unsupported.has(ID);
@@ -1252,18 +1131,15 @@ function RenderTweakCards(State) {
     }
 }
 
-let TweaksRendered = false;
-let TweaksLoading = null;
+let TweaksRendered = false, TweaksLoading = null;
 function RenderTweaks() {
     if (TweaksRendered) return Promise.resolve();
-    if (TweaksLoading) return TweaksLoading;
-    TweaksLoading = (async () => {
+    return TweaksLoading ??= (async () => {
         const State = await CheckTweaks();
         if (TweaksRendered) return;
         RenderTweakCards(State);
         TweaksRendered = true;
     })().finally(() => { TweaksLoading = null; });
-    return TweaksLoading;
 }
 
 async function ApplyTweak(ID, Payload, Target = 'all') {
@@ -1303,28 +1179,21 @@ async function ApplyTweak(ID, Payload, Target = 'all') {
             : `sh ${Service} save '${ID}' '${Value}' '${Target}'`;
 
     if (!Tweak.ONCommand) {
-        if (IsSelect) RecordSelectPreference(ID, Tweak, Value, Target);
-        else Preferences.set(ID, Value);
+        IsSelect ? RecordSelectPreference(ID, Tweak, Value, Target) : Preferences.set(ID, Value);
     }
     BootLiveState.delete(ID);
     if (Tweak.ONCommand) Log('Apply', `${ID} : ${Payload ? 'ON' : 'OFF'}`, 'Info');
-    const TargetLabel = Target === 'all' ? T('All') : Target;
-    const Scope = IsSelect && !Tweak.Plain ? ` (${TargetLabel})` : '';
+    const Scope = IsSelect && !Tweak.Plain ? ` (${Target === 'all' ? T('All') : Target})` : '';
     Toast(`${T(Tweak.Label || ID)}${Scope} > ${IsSelect ? Tweak.Options[Payload].Label : T(Payload ? Tweak.ONLabel : Tweak.OFFLabel)}`);
 
     TweakQueue = TweakQueue.then(async () => {
         try {
             const Out = await runShell(Command);
             if (Out.split('\n').some(Line => Line.startsWith('FAIL'))) throw new Error(Out);
-            if (Out.split('\n').includes('SAVE_FAILED')) {
-                Toast(T('Applied, but unable to save state'));
-            }
+            if (Out.split('\n').includes('SAVE_FAILED')) Toast(T('Applied, but unable to save state'));
             if (IsSelect) SelectDirty.add(ID);
         } catch (Err) {
-            const Detail = IsSelect
-                ? ` value=${Payload} target=${Target}`
-                : ` state=${Payload ? 'ON' : 'OFF'}`;
-            Log('TweakFail', `${ID}${Detail} | ${Err || 'unknown error'}`);
+            Log('TweakFail', `${ID}${IsSelect ? ` value=${Payload} target=${Target}` : ` state=${Payload ? 'ON' : 'OFF'}`} | ${Err || 'unknown error'}`);
             if (IsSelect) {
                 SelectDirty.add(ID);
                 if (PrevDevMap) {
@@ -1345,15 +1214,12 @@ async function ApplyTweak(ID, Payload, Target = 'all') {
 }
 
 async function MeasureUplink() {
-    const Bytes = 2000000;
-    const Payload = new Uint8Array(Bytes);
+    const Bytes = 2000000, Payload = new Uint8Array(Bytes);
     let Total = 0, Count = 0;
     for (let I = 0; I < 2; I++) {
         const Start = performance.now();
         const Resp = await fetch('https://speed.cloudflare.com/__up', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/octet-stream' },
-            body: Payload
+            method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: Payload,
         });
         if (!Resp.ok) throw new Error('HTTP ' + Resp.status);
         const Elapsed = (performance.now() - Start) / 1000;
@@ -1377,13 +1243,13 @@ function UpdateSettingSelect(ID, Value, Label = Value) {
     SyncSelectMenu(Select);
 }
 
-function UpdateLogLevelDisplay(Level) {
-    UpdateSettingSelect('SettingLogLevel', Level);
-}
+const UpdateLogLevelDisplay = Level => UpdateSettingSelect('SettingLogLevel', Level);
+const UpdateLogBufferDisplay = Size => UpdateSettingSelect('SettingLogBuffer', Size);
+const UpdateThemeDisplay = Name => UpdateSettingSelect('SettingTheme', Name);
+const UpdateLanguageDisplay = Name => UpdateSettingSelect('SettingLanguage', Name, LanguageLabel(Name));
 
 async function ApplyLogLevel(Level) {
-    const Field = document.querySelector('#SettingLogLevel .TweakSelectField');
-    const Previous = LogLevel;
+    const Field = document.querySelector('#SettingLogLevel .TweakSelectField'), Previous = LogLevel;
     Field.disabled = true;
     LogLevel = Level;
     UpdateLogLevelDisplay(Level);
@@ -1403,24 +1269,10 @@ async function ApplyLogLevel(Level) {
     }
 }
 
-function UpdateLogBufferDisplay(Size) {
-    UpdateSettingSelect('SettingLogBuffer', Size);
-}
-
-function SetSelectDisabled(Select, Disabled) {
-    if (!Select) return;
-    Select.classList.toggle('TweakSelectDisabled', Disabled);
-    Select.querySelector('.TweakSelectField').disabled = Disabled;
-}
-
 function SyncLogBufferState() {
-    const Btn = document.getElementById('BtnExportLog');
-    const Off = LogLevel === 'Off';
+    const Btn = document.getElementById('BtnExportLog'), Off = LogLevel === 'Off';
     SetSelectDisabled(document.getElementById('SettingLogBuffer'), Off);
-    if (Btn) {
-        Btn.classList.toggle('TweakSelectDisabled', Off);
-        Btn.disabled = Off;
-    }
+    if (Btn) { Btn.classList.toggle('TweakSelectDisabled', Off); Btn.disabled = Off; }
 }
 
 const Themes = ['Material', 'MiuiX'];
@@ -1428,26 +1280,19 @@ let Theme = 'Material';
 try {
     const Cached = localStorage.getItem('VinNet_Theme');
     if (Cached && Themes.includes(Cached)) Theme = Cached;
-} catch (e) { }
+} catch { }
 
-function ApplyTheme(Name) {
-    document.documentElement.dataset.theme = Name;
-}
-
-function UpdateThemeDisplay(Name) {
-    UpdateSettingSelect('SettingTheme', Name);
-}
+const ApplyTheme = Name => { document.documentElement.dataset.theme = Name; };
 
 async function ApplyThemeSetting(Name) {
-    const Field = document.querySelector('#SettingTheme .TweakSelectField');
-    const Previous = Theme;
+    const Field = document.querySelector('#SettingTheme .TweakSelectField'), Previous = Theme;
     Field.disabled = true;
     Theme = Name;
     ApplyTheme(Name);
     UpdateThemeDisplay(Name);
     try {
         await exec(`sh ${Service} theme ${Name}`);
-        try { localStorage.setItem('VinNet_Theme', Name); } catch (e) { }
+        try { localStorage.setItem('VinNet_Theme', Name); } catch { }
         Toast(`${T('Theme')} > ${Name}`);
     } catch (Err) {
         Log('Theme', `${Name} | ${Err || 'save failed'}`);
@@ -1461,14 +1306,9 @@ async function ApplyThemeSetting(Name) {
     }
 }
 
-function UpdateLanguageDisplay(Name) {
-    UpdateSettingSelect('SettingLanguage', Name, LanguageLabel(Name));
-}
-
 function FillSelectMenu(Select, Values, Label = Value => Value) {
-    const Menu = Select && Select.querySelector('.TweakSelectMenu');
-    if (!Menu) return;
-    Menu.replaceChildren(...Values.map(Value => CreateSelectItem(Value, Label(Value))));
+    const Menu = Select?.querySelector('.TweakSelectMenu');
+    if (Menu) Menu.replaceChildren(...Values.map(Value => CreateSelectItem(Value, Label(Value))));
 }
 
 function RenderSettingOptions() {
@@ -1492,7 +1332,7 @@ async function ApplyLanguageSetting(Name) {
         if (!await LoadStrings(Name)) throw new Error(`strings unavailable | ${Name}`);
         await exec(`sh ${Service} language ${Name}`);
         SetLanguage(Name);
-        try { localStorage.setItem('VinNet_Language', Name); } catch (e) { }
+        try { localStorage.setItem('VinNet_Language', Name); } catch { }
         ApplyStaticText();
         UpdateLanguageDisplay(Name);
         UpdateHeader(Page[CurrentPageID]);
@@ -1512,8 +1352,7 @@ async function ApplyLanguageSetting(Name) {
 async function LoadLanguage() {
     let Saved = BootSettings.has('language') ? BootSettings.get('language') : null;
     if (Saved === null) {
-        try { Saved = await exec(`sh ${Service} language`); }
-        catch (Err) { Log('Language', `read | ${Err || 'failed'}`); }
+        try { Saved = await exec(`sh ${Service} language`); } catch (Err) { Log('Language', `read | ${Err || 'failed'}`); }
     }
     if (Saved === 'Indonesia') Saved = 'Indonesian';
     if (LanguageNames.includes(Saved)) SetLanguage(Saved);
@@ -1527,8 +1366,7 @@ async function LoadLanguage() {
 }
 
 async function ApplyLogBuffer(Size) {
-    const Field = document.querySelector('#SettingLogBuffer .TweakSelectField');
-    const Previous = LogBuffer;
+    const Field = document.querySelector('#SettingLogBuffer .TweakSelectField'), Previous = LogBuffer;
     Field.disabled = true;
     LogBuffer = Size;
     UpdateLogBufferDisplay(Size);
@@ -1558,32 +1396,22 @@ async function ExportLog() {
     if (ExportingLog) return;
     ExportingLog = true;
     try {
-        if (LogLevel === 'Off') {
-            Toast(T('No Log to Export'));
-            return;
-        }
+        if (LogLevel === 'Off') { Toast(T('No Log to Export')); return; }
         await exec(`sh ${Service} export_log`);
     } catch (Err) {
-        if (Err === 'EMPTY' || Err?.includes('EMPTY')) {
-            Toast(T('No Log to Export'));
-        } else {
-            Toast(T('Failed to Export Log'));
-            Log('ExportLog', `${Err?.message || Err || 'failed'}`);
-        }
+        if (Err === 'EMPTY' || Err?.includes('EMPTY')) Toast(T('No Log to Export'));
+        else { Toast(T('Failed to Export Log')); Log('ExportLog', `${Err?.message || Err || 'failed'}`); }
     } finally {
         ExportingLog = false;
     }
 }
 
 async function LoadTheme() {
-    if (typeof window.ksu?.exec !== 'function') {
-        ApplyTheme(Theme);
-        return;
-    }
+    if (typeof window.ksu?.exec !== 'function') { ApplyTheme(Theme); return; }
     try {
         const Saved = BootSettings.has('theme') ? BootSettings.get('theme') : await exec(`sh ${Service} theme`);
         Theme = Themes.includes(Saved) ? Saved : 'Material';
-        try { localStorage.setItem('VinNet_Theme', Theme); } catch (e) { }
+        try { localStorage.setItem('VinNet_Theme', Theme); } catch { }
     } catch (Err) {
         Theme = 'Material';
         Log('Theme', `read | ${Err || 'failed'}`);
@@ -1612,12 +1440,7 @@ async function LoadSettings() {
         return;
     }
     if (ExportBtn) {
-        ExportBtn.innerHTML = `
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-                <use href="#ExportLog"></use>
-            </svg>
-            <span data-i18n="Export">${T('Export')}</span>
-        `;
+        ExportBtn.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#ExportLog"></use></svg><span data-i18n="Export">${T('Export')}</span>`;
     }
     try {
         const Level = BootSettings.has('log_level') ? BootSettings.get('log_level') : await exec(`sh ${Service} log_level`);
@@ -1640,21 +1463,17 @@ async function LoadSettings() {
     FlushLog();
 }
 
-const Metadata = [
-    ['MetadataID', 'ID'], ['MetadataName', 'Name'],
-    ['MetadataAuthor', 'Author'], ['MetadataDescription', 'Description'],
-];
+const Metadata = [['MetadataID', 'ID'], ['MetadataName', 'Name'], ['MetadataAuthor', 'Author'], ['MetadataDescription', 'Description']];
 
 function RenderMetadata(Data) {
     for (const [ID, Key] of Metadata) {
         const Element = GetElement(ID);
-        if (Element) Element.textContent = (Data && Data[Key]) || '—';
+        if (Element) Element.textContent = Data?.[Key] || '—';
     }
     const VersionElement = GetElement('MetadataVersion');
-    if (!VersionElement) return;
-    VersionElement.textContent = Data && Data.Version
-        ? (Data.VersionCode ? `${Data.Version} (${Data.VersionCode})` : Data.Version)
-        : '—';
+    if (VersionElement) {
+        VersionElement.textContent = Data?.Version ? (Data.VersionCode ? `${Data.Version} (${Data.VersionCode})` : Data.Version) : '—';
+    }
 }
 
 const Links = [
@@ -1664,8 +1483,7 @@ const Links = [
 ];
 
 function RenderLinks() {
-    const Container = document.getElementById('LinkRows');
-    const Template = document.getElementById('LinkRowTemplate');
+    const Container = document.getElementById('LinkRows'), Template = document.getElementById('LinkRowTemplate');
     if (!Container || !Template) return;
     Container.replaceChildren();
     for (const Link of Links) {
@@ -1684,7 +1502,6 @@ function RenderLinks() {
 }
 
 const IndexRowTemplate = document.getElementById('IndexRowTemplate');
-
 function RenderRows(ContainerID, Rows) {
     const Container = document.getElementById(ContainerID);
     for (const [ID, Label] of Rows) {
@@ -1701,8 +1518,8 @@ const Profiles = {
     Apps: [], ByPackage: new Map(), Rows: new Map(), LoadedAt: 0, Loading: null, Query: '', Filter: 'user',
     Expanded: null, Selected: new Map(), Tokens: new Map(), Busy: false, Epoch: 0,
 };
-let ProfileQueue = Promise.resolve();
-const AppCacheMs = 60000;
+let ProfileQueue = Promise.resolve(), AppSearchTimer = 0, AppRenderToken = 0;
+const AppCacheMs = 60000, AppSearchLimit = 30, AppRenderChunk = 30;
 const AppCollator = new Intl.Collator(undefined, { sensitivity: 'base' });
 const TransientPackages = new Set([
     'com.android.systemui',
@@ -1711,16 +1528,9 @@ const TransientPackages = new Set([
     'com.android.inputmethod.latin',
 ]);
 const AppRowTemplate = document.getElementById('AppRowTemplate');
-let AppSearchTimer = 0;
-let AppRenderToken = 0;
 
-function ParseJSON(Text) {
-    try { return JSON.parse(Text); } catch { return null; }
-}
-
-function PackageNames(Out) {
-    return Out.split('\n').map(Line => Line.trim().replace(/^package:/, '')).filter(Boolean);
-}
+const ParseJSON = Text => { try { return JSON.parse(Text); } catch { return null; } };
+const PackageNames = Out => Out.split('\n').map(Line => Line.trim().replace(/^package:/, '')).filter(Boolean);
 
 async function LoadApps() {
     const K = window.ksu || {};
@@ -1735,19 +1545,13 @@ async function LoadApps() {
     const Bridge = Array.isArray(Names) && Names.length > 0;
     if (!Bridge) {
         if (typeof K.exec !== 'function') {
-            Profiles.Apps = [];
-            Profiles.ByPackage.clear();
-            PruneAppRows();
-            return;
+            Profiles.Apps = []; Profiles.ByPackage.clear(); PruneAppRows(); return;
         }
-        const Out = await exec('pm list packages').catch(Err => { Log('Apps', `pm list | ${Err || 'failed'}`); return ''; });
-        Names = PackageNames(Out);
+        Names = PackageNames(await exec('pm list packages').catch(Err => { Log('Apps', `pm list | ${Err || 'failed'}`); return ''; }));
     }
     Names = [...new Set((Names || []).filter(Name => typeof Name === 'string' && Name.includes('.')))];
     if (!Names.length) {
-        Profiles.Apps = [];
-        Profiles.ByPackage.clear();
-        PruneAppRows();
+        Profiles.Apps = []; Profiles.ByPackage.clear(); PruneAppRows();
         Log('Apps', 'no packages reported', 'Debug');
         return;
     }
@@ -1756,7 +1560,7 @@ async function LoadApps() {
     if (typeof K.getPackagesInfo === 'function') {
         try {
             for (const Info of ParseJSON(K.getPackagesInfo(JSON.stringify(Names))) || []) {
-                if (Info && Info.packageName && !Info.error) Infos.set(Info.packageName, Info);
+                if (Info?.packageName && !Info.error) Infos.set(Info.packageName, Info);
             }
         } catch (Err) { Log('Apps', `getPackagesInfo | ${Err || 'failed'}`); }
     }
@@ -1768,23 +1572,19 @@ async function LoadApps() {
             if (Array.isArray(Sys) && (Sys.length > 0 || Names.every(Pkg => Infos.get(Pkg)?.isSystem != null))) {
                 SystemSet = new Set(Sys);
             }
-        } catch (e) { }
+        } catch { }
     }
     if (!SystemSet && Names.some(Pkg => Infos.get(Pkg)?.isSystem == null)) {
-        const Out = await exec('pm list packages -s').catch(() => '');
-        SystemSet = new Set(PackageNames(Out));
+        SystemSet = new Set(PackageNames(await exec('pm list packages -s').catch(() => '')));
     }
 
     Profiles.Apps = Names.map(Package => {
-        const Info = Infos.get(Package) || {};
-        const Label = Info.appLabel || Package;
-        const System = Info.isSystem != null ? Boolean(Info.isSystem) : (SystemSet ? SystemSet.has(Package) : false);
+        const Info = Infos.get(Package) || {}, Label = Info.appLabel || Package;
         return {
-            Package,
-            Label,
+            Package, Label,
             SearchLabel: Label.toLowerCase(),
             SearchPackage: Package.toLowerCase(),
-            System,
+            System: Info.isSystem != null ? Boolean(Info.isSystem) : (SystemSet ? SystemSet.has(Package) : false),
             Icon: Bridge ? `ksu://icon/${Package}` : '',
             Settable: !TransientPackages.has(Package),
         };
@@ -1803,8 +1603,7 @@ function SyncAppProfile(Row, Choice) {
     if (Badge) {
         const Show = Active !== 'None' && Row.dataset.settable !== 'false';
         Badge.hidden = !Show;
-        if (Show) Badge.dataset.i18n = Active;
-        else delete Badge.dataset.i18n;
+        Show ? Badge.dataset.i18n = Active : delete Badge.dataset.i18n;
         Badge.textContent = Show ? T(Active) : '';
     }
     for (const Opt of Row.querySelectorAll('.AppProfileOption')) {
@@ -1815,9 +1614,9 @@ function SyncAppProfile(Row, Choice) {
     }
 }
 
-function AppRowFor(Package) {
-    return Profiles.Rows.get(Package) || null;
-}
+const AppRowFor = Package => Profiles.Rows.get(Package) || null;
+const AppLabelFor = Package => Profiles.ByPackage.get(Package)?.Label || Package;
+const AppHasProfile = Package => { const V = Profiles.Selected.get(Package); return V === 'Gaming' || V === 'Multitasking'; };
 
 function PruneAppRows() {
     for (const [Package, Row] of Profiles.Rows) {
@@ -1829,9 +1628,9 @@ function PruneAppRows() {
 
 function SyncProfileRows(Package) {
     const Row = AppRowFor(Package);
-    const Focused = Row && Row.contains(document.activeElement) ? document.activeElement : null;
+    const Focused = Row?.contains(document.activeElement) ? document.activeElement : null;
     RenderApps();
-    if (Focused && Focused.isConnected) Focused.focus({ preventScroll: true });
+    if (Focused?.isConnected) Focused.focus({ preventScroll: true });
 }
 
 function SetProfileBusy(Package, Busy) {
@@ -1841,22 +1640,10 @@ function SetProfileBusy(Package, Busy) {
     Group.setAttribute('aria-busy', Busy ? 'true' : 'false');
 }
 
-function AppLabelFor(Package) {
-    return Profiles.ByPackage.get(Package)?.Label || Package;
-}
-
-function AppHasProfile(Package) {
-    const Value = Profiles.Selected.get(Package);
-    return Value === 'Gaming' || Value === 'Multitasking';
-}
-
 function CommitProfile(Package, Profile) {
-    const Active = Profiles.Selected.get(Package) || 'None';
-    if (Active === Profile) return;
-    if (Profile === 'None') Profiles.Selected.delete(Package);
-    else Profiles.Selected.set(Package, Profile);
+    if ((Profiles.Selected.get(Package) || 'None') === Profile) return;
+    Profile === 'None' ? Profiles.Selected.delete(Package) : Profiles.Selected.set(Package, Profile);
     SyncProfileRows(Package);
-
     const Token = (Profiles.Tokens.get(Package) || 0) + 1;
     Profiles.Tokens.set(Package, Token);
     Profiles.Epoch++;
@@ -1877,37 +1664,24 @@ function CommitProfile(Package, Profile) {
         await SyncProfiles();
         RenderApps();
     }).finally(() => {
-        if (Profiles.Tokens.get(Package) === Token) {
-            Profiles.Tokens.delete(Package);
-            SetProfileBusy(Package, false);
-        }
+        if (Profiles.Tokens.get(Package) === Token) { Profiles.Tokens.delete(Package); SetProfileBusy(Package, false); }
     });
 }
 
 function SetAppExpanded(Row, Open) {
     if (Row.classList.contains('AppOpen') === Open) return;
     Row.classList.toggle('AppOpen', Open);
-    const Trigger = Row.querySelector('.AppTrigger');
-    const Panel = Row.querySelector('.AppPanel');
+    const Trigger = Row.querySelector('.AppTrigger'), Panel = Row.querySelector('.AppPanel');
     if (Trigger) Trigger.setAttribute('aria-expanded', Open ? 'true' : 'false');
-    if (Panel) {
-        Panel.inert = !Open;
-        Panel.setAttribute('aria-hidden', Open ? 'false' : 'true');
-    }
+    if (Panel) { Panel.inert = !Open; Panel.setAttribute('aria-hidden', Open ? 'false' : 'true'); }
 }
 
-const AppSearchLimit = 30;
-const AppRenderChunk = 30;
-
 function CreateAppRow(App) {
-    const Clone = AppRowTemplate.content.cloneNode(true);
-    const Row = Clone.querySelector('.AppRow');
+    const Row = AppRowTemplate.content.cloneNode(true).querySelector('.AppRow');
     Row.dataset.package = App.Package;
     Row.dataset.settable = App.Settable ? 'true' : 'false';
-    const Icon = Row.querySelector('.AppIcon');
-    const Fallback = Icon.querySelector('.AppIconFallback');
+    const Icon = Row.querySelector('.AppIcon'), Fallback = Icon.querySelector('.AppIconFallback'), Img = Icon.querySelector('img');
     Fallback.textContent = (App.Label || App.Package).charAt(0).toUpperCase();
-    const Img = Icon.querySelector('img');
     if (App.Icon) {
         Img.addEventListener('load', () => Fallback.remove(), { once: true });
         Img.addEventListener('error', () => Img.remove(), { once: true });
@@ -1934,17 +1708,14 @@ function RenderApps() {
     const Container = document.getElementById('AppList');
     if (!Container || !AppRowTemplate) return;
     const Token = ++AppRenderToken;
-    const Query = Profiles.Query.trim().toLowerCase();
-    const ShowSystem = Profiles.Filter === 'system';
-
+    const Query = Profiles.Query.trim().toLowerCase(), ShowSystem = Profiles.Filter === 'system';
     const ClearBtn = document.getElementById('AppSearchClear');
     if (ClearBtn) ClearBtn.hidden = !Profiles.Query.length;
 
     const Matches = Profiles.Apps
         .filter(App => App.System === ShowSystem && (!Query || App.SearchLabel.includes(Query) || App.SearchPackage.includes(Query)))
         .sort((A, B) => {
-            const APrio = AppHasProfile(A.Package) ? 0 : 1;
-            const BPrio = AppHasProfile(B.Package) ? 0 : 1;
+            const APrio = AppHasProfile(A.Package) ? 0 : 1, BPrio = AppHasProfile(B.Package) ? 0 : 1;
             return APrio !== BPrio ? APrio - BPrio : AppCollator.compare(A.Label, B.Label);
         });
     const Searching = Query.length > 0;
@@ -1972,8 +1743,7 @@ function RenderApps() {
     }
 
     const Rows = Profiles.Rows;
-    let Cursor = Container.firstElementChild;
-    let Index = 0;
+    let Cursor = Container.firstElementChild, Index = 0;
     const AppendChunk = () => {
         if (Token !== AppRenderToken) return;
         const End = Math.min(Index + AppRenderChunk, Visible.length);
@@ -1981,20 +1751,12 @@ function RenderApps() {
             const App = Visible[Index];
             let Row = Rows.get(App.Package);
             if (!Row) { Row = CreateAppRow(App); Rows.set(App.Package, Row); }
-            if (Row === Cursor) Cursor = Cursor.nextElementSibling;
-            else Container.insertBefore(Row, Cursor);
+            Row === Cursor ? Cursor = Cursor.nextElementSibling : Container.insertBefore(Row, Cursor);
             SyncAppProfile(Row, Profiles.Selected.get(App.Package) || 'None');
             SetAppExpanded(Row, Profiles.Expanded === App.Package);
         }
-        if (Index < Visible.length) {
-            requestAnimationFrame(AppendChunk);
-            return;
-        }
-        while (Cursor) {
-            const Next = Cursor.nextElementSibling;
-            Cursor.remove();
-            Cursor = Next;
-        }
+        if (Index < Visible.length) { requestAnimationFrame(AppendChunk); return; }
+        while (Cursor) { const Next = Cursor.nextElementSibling; Cursor.remove(); Cursor = Next; }
         if (Truncated) {
             const More = document.createElement('div');
             More.className = 'AppEmpty';
@@ -2009,36 +1771,23 @@ function RenderApps() {
 async function LoadBootState() {
     try {
         const Raw = await exec(`sh ${Service} boot-state`);
-        const PreferenceState = new Map(), LiveStateCache = new Map(), SettingState = new Map();
-        const QdiscLines = [];
+        const PreferenceState = new Map(), LiveStateCache = new Map(), SettingState = new Map(), QdiscLines = [];
         let StatusValue = null;
         for (const Line of Raw.split('\n')) {
-            if (Line.startsWith('STATUS:')) {
-                StatusValue = Line.slice('STATUS:'.length).trim() || null;
-                continue;
-            }
+            if (Line.startsWith('STATUS:')) { StatusValue = Line.slice(7).trim() || null; continue; }
             if (Line.startsWith('SETTING:')) {
                 const Equal = Line.indexOf('=');
-                if (Equal > 0) SettingState.set(Line.slice('SETTING:'.length, Equal), Line.slice(Equal + 1).trim());
+                if (Equal > 0) SettingState.set(Line.slice(8, Equal), Line.slice(Equal + 1).trim());
                 continue;
             }
-            if (Line.startsWith('QDISC:')) {
-                QdiscLines.push(Line.slice('QDISC:'.length));
-                continue;
-            }
+            if (Line.startsWith('QDISC:')) { QdiscLines.push(Line.slice(6)); continue; }
             const At = Line.indexOf('=');
             if (At < 0) continue;
-            const Key = Line.slice(0, At).trim();
-            const Value = Line.slice(At + 1).trim();
+            const Key = Line.slice(0, At).trim(), Value = Line.slice(At + 1).trim();
             if (!Value) continue;
-            if (Key.startsWith('STATE:')) {
-                const Name = Key.slice('STATE:'.length);
-                if (Name in RuntimeState) RuntimeState[Name] = Value;
-            } else if (Key.startsWith('PREF:')) {
-                PreferenceState.set(Key.slice('PREF:'.length), Value);
-            } else if (Key.startsWith('LIVE:')) {
-                LiveStateCache.set(Key.slice('LIVE:'.length), Value);
-            }
+            if (Key.startsWith('STATE:')) { const Name = Key.slice(6); if (Name in RuntimeState) RuntimeState[Name] = Value; }
+            else if (Key.startsWith('PREF:')) PreferenceState.set(Key.slice(5), Value);
+            else if (Key.startsWith('LIVE:')) LiveStateCache.set(Key.slice(5), Value);
         }
         Preferences.clear();
         for (const [ID, Value] of PreferenceState) Preferences.set(ID, Value);
@@ -2062,16 +1811,14 @@ async function SyncProfiles() {
     for (const Line of Raw.split('\n')) {
         const At = Line.indexOf('=');
         if (At <= 0) continue;
-        const Package = Line.slice(0, At).trim();
-        const Profile = Line.slice(At + 1).trim();
+        const Package = Line.slice(0, At).trim(), Profile = Line.slice(At + 1).trim();
         if (Package && (Profile === 'Gaming' || Profile === 'Multitasking')) Stored.set(Package, Profile);
     }
     const Pending = new Map(Profiles.Selected);
     Profiles.Selected.clear();
     for (const [Package, Profile] of Stored) Profiles.Selected.set(Package, Profile);
     for (const Package of Profiles.Tokens.keys()) {
-        if (Pending.has(Package)) Profiles.Selected.set(Package, Pending.get(Package));
-        else Profiles.Selected.delete(Package);
+        Pending.has(Package) ? Profiles.Selected.set(Package, Pending.get(Package)) : Profiles.Selected.delete(Package);
     }
 }
 
@@ -2079,14 +1826,10 @@ async function LoadProfiles(Force = false) {
     if (Profiles.Loading) return Profiles.Loading;
     const Cached = !Force && Profiles.LoadedAt && performance.now() - Profiles.LoadedAt < AppCacheMs;
     Profiles.Loading = (async () => {
-        if (!Cached) {
-            Profiles.Busy = true;
-            RenderApps();
-        }
+        if (!Cached) { Profiles.Busy = true; RenderApps(); }
         await SyncProfiles();
         if (!Cached) {
-            try { await LoadApps(); }
-            catch (Err) { Log('Apps', `${Err || 'load failed'}`); }
+            try { await LoadApps(); } catch (Err) { Log('Apps', `${Err || 'load failed'}`); }
             Profiles.LoadedAt = Profiles.Apps.length ? performance.now() : 0;
             if (Profiles.Expanded && !Profiles.ByPackage.has(Profiles.Expanded)) Profiles.Expanded = null;
             Profiles.Busy = false;
@@ -2098,7 +1841,7 @@ async function LoadProfiles(Force = false) {
 
 function RelocalizeAppRows() {
     for (const Row of Profiles.Rows.values()) {
-        for (const Element of Row.querySelectorAll('[data-i18n]')) Element.textContent = T(Element.dataset.i18n);
+        for (const El of Row.querySelectorAll('[data-i18n]')) El.textContent = T(El.dataset.i18n);
     }
 }
 
@@ -2108,7 +1851,7 @@ async function DecodeImage(ImageElement) {
         if (ImageElement.complete) {
             if (ImageElement.decode) await ImageElement.decode();
         } else {
-            await new Promise((resolve) => {
+            await new Promise(resolve => {
                 ImageElement.onload = () => { ImageElement.decode ? ImageElement.decode().then(resolve, resolve) : resolve(); };
                 ImageElement.onerror = () => { Log('Image', `${ImageElement.src} | load failed`); resolve(); };
             });
@@ -2120,20 +1863,15 @@ async function DecodeImage(ImageElement) {
 
 function LoadBanners() {
     const Pending = Array.from(document.querySelectorAll('.Banner[data-src]'));
-    const Put = (Banner) => {
-        if (!Banner || !Banner.dataset.src) return;
+    const Put = Banner => {
+        if (!Banner?.dataset.src) return;
         Banner.src = Banner.dataset.src;
         delete Banner.dataset.src;
         DecodeImage(Banner);
     };
-    const Next = () => {
-        Put(Pending.shift());
-        if (Pending.length) setTimeout(Next, 5000);
-    };
+    const Next = () => { Put(Pending.shift()); if (Pending.length) setTimeout(Next, 5000); };
     if (Pending.length) setTimeout(Next, 4000);
-    document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) Pending.splice(0).forEach(Put);
-    });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) Pending.splice(0).forEach(Put); });
 }
 
 function SetupEventListeners() {
@@ -2149,26 +1887,18 @@ function SetupEventListeners() {
     });
 
     document.addEventListener('change', Event => {
-        if (Event.target.matches('#PageTweaks Input[type="checkbox"]')) {
+        if (Event.target.matches('#PageTweaks input[type="checkbox"]')) {
             ApplyTweak(Event.target.dataset.tweakId, Event.target.checked);
         }
     });
 
     document.addEventListener('click', async Event => {
         const TweakCard = Event.target.closest('.Card[data-tweak-id]');
-        if (TweakCard && CurrentUnsupported.has(TweakCard.dataset.tweakId)) {
-            Toast(T('Unsupported'));
-            return;
-        }
+        if (TweakCard && CurrentUnsupported.has(TweakCard.dataset.tweakId)) { Toast(T('Unsupported')); return; }
 
-        const ExportBtn = Event.target.closest('#BtnExportLog');
-        if (ExportBtn) {
-            ExportLog();
-            return;
-        }
+        if (Event.target.closest('#BtnExportLog')) { ExportLog(); return; }
 
-        const ClearBtn = Event.target.closest('#AppSearchClear');
-        if (ClearBtn) {
+        if (Event.target.closest('#AppSearchClear')) {
             const Search = document.getElementById('AppSearch');
             Profiles.Query = '';
             if (Search) { Search.value = ''; Search.focus(); }
@@ -2191,25 +1921,19 @@ function SetupEventListeners() {
                 }
                 return;
             }
-            const Card = Chip.closest('.Card');
-            if (!Card) return;
-            const Target = Chip.dataset.target, Select = Card.querySelector('.TweakSelect');
+            const Select = Chip.closest('.Card')?.querySelector('.TweakSelect');
             if (Select) {
+                const Target = Chip.dataset.target, TweakID = Select.dataset.tweakId, Tweak = Tweaks[TweakID];
                 Select.dataset.target = Target;
-                const TweakID = Select.dataset.tweakId, Tweak = Tweaks[TweakID];
-                if (Tweak) {
-                    const DevMap = SelectDevMaps.get(TweakID) || {};
-                    UpdateSelectDisplay(Select, Tweak, DevMap[Target] || '—');
-                }
+                if (Tweak) UpdateSelectDisplay(Select, Tweak, (SelectDevMaps.get(TweakID) || {})[Target] || '—');
             }
             return;
         }
 
         const AppOption = Event.target.closest('.AppProfileOption');
         if (AppOption) {
-            const Row = AppOption.closest('.AppRow'), Package = Row?.dataset.package, Profile = AppOption.dataset.profile;
-            if (!Package || !Profile) return;
-            CommitProfile(Package, Profile);
+            const Package = AppOption.closest('.AppRow')?.dataset.package, Profile = AppOption.dataset.profile;
+            if (Package && Profile) CommitProfile(Package, Profile);
             return;
         }
 
@@ -2218,9 +1942,7 @@ function SetupEventListeners() {
             const Row = AppTrigger.closest('.AppRow'), Package = Row?.dataset.package;
             if (!Package) return;
             const WillOpen = !Row.classList.contains('AppOpen');
-            for (const Open of document.querySelectorAll('#AppList .AppRow.AppOpen')) {
-                if (Open !== Row) SetAppExpanded(Open, false);
-            }
+            for (const Open of document.querySelectorAll('#AppList .AppRow.AppOpen')) if (Open !== Row) SetAppExpanded(Open, false);
             SetAppExpanded(Row, WillOpen);
             Profiles.Expanded = WillOpen ? Package : null;
             if (WillOpen) {
@@ -2253,47 +1975,36 @@ function SetupEventListeners() {
                 Menu.hidden = false;
                 Field.setAttribute('aria-expanded', 'true');
                 const FieldRect = Field.getBoundingClientRect();
-                const NavH = document.getElementById('Navigation').offsetHeight;
-                const SpaceBelow = innerHeight - FieldRect.bottom - NavH - 8;
+                const SpaceBelow = innerHeight - FieldRect.bottom - document.getElementById('Navigation').offsetHeight - 8;
                 const SpaceAbove = FieldRect.top - 8;
                 Select.classList.toggle('TweakSelectUp', Menu.offsetHeight > SpaceBelow && SpaceAbove > SpaceBelow);
             }
             return;
         }
+
         const Item = Event.target.closest('.TweakSelectItem');
         if (Item) {
             const Select = Item.closest('.TweakSelect');
             CloseSelectMenus();
-            const Value = Item.dataset.value;
-            const Handler = SettingHandlers[Select.id];
-            if (Handler) {
-                if (Value !== Select.dataset.current) await Handler(Value);
-                return;
-            }
-            const Target = Select.dataset.target || 'all';
+            const Value = Item.dataset.value, Handler = SettingHandlers[Select.id];
+            if (Handler) { if (Value !== Select.dataset.current) await Handler(Value); return; }
             if (Value !== Select.dataset.current) {
                 if (Value === 'cake') {
                     Toast(T('Measuring uplink…'));
-                    try {
-                        await MeasureUplink();
-                    } catch (Err) {
-                        Log('Uplink', `${Err || 'measure failed'}`);
-                        Toast(T('Uplink measurement failed'));
-                    }
+                    try { await MeasureUplink(); }
+                    catch (Err) { Log('Uplink', `${Err || 'measure failed'}`); Toast(T('Uplink measurement failed')); }
                 }
-                ApplyTweak(Select.dataset.tweakId, Value, Target);
+                ApplyTweak(Select.dataset.tweakId, Value, Select.dataset.target || 'all');
             }
             return;
         }
+
         CloseSelectMenus();
     });
 
     document.addEventListener('click', Event => {
-        const Link = Event.target.closest('#PageInfo A[href]');
-        if (Link) {
-            Event.preventDefault();
-            OpenLink(Link.href);
-        }
+        const Link = Event.target.closest('#PageInfo a[href]');
+        if (Link) { Event.preventDefault(); OpenLink(Link.href); }
     });
 
     document.addEventListener('visibilitychange', () => {
@@ -2302,8 +2013,7 @@ function SetupEventListeners() {
             StopLiveTicker();
             FlushLog();
             exec(`touch ${Core}/.UIHidden; true`, true).catch(() => { });
-        }
-        else {
+        } else {
             exec(`rm -f ${Core}/.UIHidden; true`, true).catch(() => { });
             StartLiveTicker();
             LiveTick();
@@ -2348,18 +2058,11 @@ async function Load() {
     await LoadBootState();
     await LoadLanguage();
     const Results = await Promise.allSettled([
-        LoadTheme(),
-        EnsureDaemon(),
-        RenderLinks(),
-        RenderTweaks(),
-        LoadSettings(),
-        DecodeImage(document.querySelector('#PageDashboard .Banner')),
-        Sleep(300),
+        LoadTheme(), EnsureDaemon(), RenderLinks(), RenderTweaks(), LoadSettings(),
+        DecodeImage(document.querySelector('#PageDashboard .Banner')), Sleep(300),
     ]);
     for (const Result of Results) {
-        if (Result.status === 'rejected') {
-            Log('Load', `${Result.reason?.stack || Result.reason || 'failed'}`);
-        }
+        if (Result.status === 'rejected') Log('Load', `${Result.reason?.stack || Result.reason || 'failed'}`);
     }
     Log('Load', `ready in ${Math.round(performance.now() - Start)} ms`, 'Debug');
     Reveal();
