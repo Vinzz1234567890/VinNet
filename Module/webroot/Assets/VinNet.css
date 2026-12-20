@@ -575,6 +575,32 @@ textarea {
     padding-top: 14px;
 }
 
+.Page.Active .BannerWrap,
+.Page.Active .MonitorCard,
+.Page.Active .EnvSection {
+    animation: DashRise 0.5s var(--ease-smooth) both;
+}
+
+.Page.Active .MonitorCard {
+    animation-delay: 50ms;
+}
+
+.Page.Active .EnvSection {
+    animation-delay: 100ms;
+}
+
+@keyframes DashRise {
+    from {
+        opacity: 0;
+        transform: translateY(14px);
+    }
+
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
 .MonitorCell {
     display: flex;
     flex-direction: column;
@@ -1911,19 +1937,5 @@ textarea {
 
     [data-theme="MiuiX"] .BannerWrap::after {
         background: linear-gradient(to top, rgb(0 0 0 / 0.50), rgb(0 0 0 / 0) 50%);
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    #WebUI.Ready .Banner,
-    .LoadingScreenAnimation {
-        animation: none;
-    }
-
-    #Latency,
-    #Jitter,
-    #Loss,
-    .ProcessValue {
-        transition: none;
     }
 }
