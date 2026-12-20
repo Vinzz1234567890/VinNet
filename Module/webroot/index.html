@@ -53,25 +53,85 @@
                         decoding="async" fetchpriority="low" draggable="false">
                     <img data-src="Assets/VinNetBanner5.webp" alt="" class="Banner" width="508" height="152"
                         decoding="async" fetchpriority="low" draggable="false">
-                </div>
-                <div class="Card">
-                    <div class="CardLabel">
-                        <svg viewBox="0 0 24 24" aria-hidden="true">
-                            <use href="#Monitor,IPReachDisconnect"></use>
-                        </svg>
-                        <span data-i18n="Monitor">Monitor</span>
+                    <div class="ProcessOverlay" id="ProcessOverlay" data-state="loading" role="status" aria-live="polite">
+                        <span class="ProcessState" id="ProcessState" data-i18n="Checking…">Checking…</span>
+                        <span class="ProcessSep" aria-hidden="true">·</span>
+                        <span class="ProcessLabel">PID</span>
+                        <span class="ProcessValue" id="ProcessID">—</span>
                     </div>
-                    <div id="MonitorRows"></div>
                 </div>
-                <div class="Card">
-                    <div class="CardLabel">
+                <section class="Card MonitorCard" aria-labelledby="MonitorHeading">
+                    <div class="CardLabel MonitorHeader">
+                        <span class="MonitorTitle">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <use href="#Monitor,IPReachDisconnect"></use>
+                            </svg>
+                            <span id="MonitorHeading" data-i18n="Monitor">Monitor</span>
+                        </span>
+                        <span class="MonitorState" id="MonitorState" data-state="loading" data-i18n="Measuring…"
+                            aria-live="polite">Measuring…</span>
+                    </div>
+                    <div class="MonitorPrimary">
+                        <div class="MetricMeta">
+                            <span class="MetricLabel" data-i18n="Latency">Latency</span>
+                            <span class="MetricState" id="LatencyState" hidden></span>
+                        </div>
+                        <span class="MetricValue MetricValuePrimary" id="Latency">—</span>
+                    </div>
+                    <div class="MonitorGrid">
+                        <div class="MonitorCell">
+                            <span class="MetricLabel" data-i18n="Jitter">Jitter</span>
+                            <span class="MetricValue" id="Jitter">—</span>
+                            <span class="MetricState" id="JitterState" hidden></span>
+                        </div>
+                        <div class="MonitorCell">
+                            <span class="MetricLabel" data-i18n="Loss">Loss</span>
+                            <span class="MetricValue" id="Loss">—</span>
+                            <span class="MetricState" id="LossState" hidden></span>
+                        </div>
+                    </div>
+                </section>
+                <section class="EnvSection" aria-labelledby="EnvironmentHeading">
+                    <div class="CardLabel EnvHeader">
                         <svg viewBox="0 0 24 24" aria-hidden="true">
                             <use href="#Environment"></use>
                         </svg>
-                        <span data-i18n="Environment">Environment</span>
+                        <span id="EnvironmentHeading" data-i18n="Environment">Environment</span>
                     </div>
-                    <div id="EnvironmentRows"></div>
-                </div>
+                    <div class="EnvList" id="EnvironmentRows">
+                        <div class="EnvItem EnvHero">
+                            <span class="EnvIconBadge" aria-hidden="true">
+                                <svg viewBox="0 0 24 24">
+                                    <use href="#Environment"></use>
+                                </svg>
+                            </span>
+                            <div class="EnvHeroText">
+                                <span class="EnvBrand" id="Brand">—</span>
+                                <span class="EnvModel" id="Model">—</span>
+                            </div>
+                        </div>
+                        <div class="EnvItem EnvRow">
+                            <span class="IndexRowlabel" data-i18n="Android">Android</span>
+                            <span class="IndexRowValue" id="Android">—</span>
+                        </div>
+                        <div class="EnvItem EnvRow">
+                            <span class="IndexRowlabel" data-i18n="Architecture">Architecture</span>
+                            <span class="IndexRowValue" id="Architecture">—</span>
+                        </div>
+                        <div class="EnvItem EnvRow">
+                            <span class="IndexRowlabel" data-i18n="Root">Root</span>
+                            <span class="IndexRowValue" id="Root">—</span>
+                        </div>
+                        <div class="EnvItem EnvRow">
+                            <span class="IndexRowlabel" data-i18n="Vendor">Vendor</span>
+                            <span class="IndexRowValue" id="Vendor">—</span>
+                        </div>
+                        <div class="EnvItem EnvRow EnvRowStack">
+                            <span class="IndexRowlabel" data-i18n="Kernel">Kernel</span>
+                            <span class="IndexRowValue EnvKernelValue" id="Kernel">—</span>
+                        </div>
+                    </div>
+                </section>
             </div>
 
             <div class="Page" id="PageTweaks"></div>
