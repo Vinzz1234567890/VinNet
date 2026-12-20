@@ -20,6 +20,11 @@ const SETTLE: Duration = Duration::from_secs(3);
 const RESOLVE_GAP: Duration = Duration::from_millis(400);
 const RETRY_LOGCAT: Duration = Duration::from_secs(30);
 const TOAST_MS: &str = "3000";
+const OVERLAY_PACKAGE: &str = "org.VinNet.Toast";
+const SAMPLE_INTERVAL: Duration = Duration::from_secs(5);
+const UI_WINDOW: Duration = Duration::from_secs(20);
+const IDLE_POLL: Duration = Duration::from_millis(500);
+const LOSS_WINDOW: usize = 20;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Class {
@@ -120,8 +125,19 @@ const TWEAKS: &[Tweak] = &[
     },
 ];
 
+const BOOT_LIVE_IDS: &[&str] = &[
+    "IP Reach Disconnect",
+    "Wi-Fi Force Low Latency Mode",
+    "Network Avoid Bad Wi-Fi & Mobile Data Always ON",
+    "BLE Scan Always Enabled",
+    "Wi-Fi Scan Throttle",
+    "NetDev Max Backlog",
+    "NetDev Budget + Budget Usecs",
+    "TCP Slow Start After Idle",
+];
+
 fn find_tweak(id: &str) -> Option<&'static Tweak> {
-    TWEAKS.iter().find(|tweak| tweak.id == id)
+    TWEAKS.iter().find(|t| t.id == id)
 }
 
 fn allowed_values(id: &str) -> Option<&'static [&'static str]> {
@@ -154,19 +170,16 @@ fn allowed_values(id: &str) -> Option<&'static [&'static str]> {
 
 fn budget_allowed(value: &str) -> bool {
     let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
-    match value.split_once('+') {
-        Some((budget, usecs)) => digits(budget) && digits(usecs),
-        None => false,
-    }
+    value
+        .split_once('+')
+        .is_some_and(|(budget, usecs)| digits(budget) && digits(usecs))
 }
 
 fn value_allowed(id: &str, value: &str) -> bool {
     if id == "NetDev Budget + Budget Usecs" {
         return budget_allowed(value);
     }
-    allowed_values(id)
-        .map(|values| values.contains(&value))
-        .unwrap_or(false)
+    allowed_values(id).is_some_and(|values| values.contains(&value))
 }
 
 fn push_utf8_lossy(out: &mut String, bytes: &[u8]) {
@@ -198,18 +211,16 @@ fn read_json_string(bytes: &[u8], start: usize) -> (String, usize) {
                     b'b' => value.push('\u{8}'),
                     b'f' => value.push('\u{c}'),
                     b'u' => {
-                        let mut code = 0u32;
-                        let mut used = 0;
+                        let (mut code, mut used) = (0u32, 0);
                         for offset in 0..4 {
-                            if let Some(digit) = bytes
+                            let Some(digit) = bytes
                                 .get(i + 2 + offset)
                                 .and_then(|b| (*b as char).to_digit(16))
-                            {
-                                code = code * 16 + digit;
-                                used = offset + 1;
-                            } else {
+                            else {
                                 break;
-                            }
+                            };
+                            code = code * 16 + digit;
+                            used = offset + 1;
                         }
                         if let Some(ch) = char::from_u32(code) {
                             value.push(ch);
@@ -250,14 +261,13 @@ fn read_json_string(bytes: &[u8], start: usize) -> (String, usize) {
 fn parse_flat(text: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
     let bytes = text.as_bytes();
-    let mut i = 0;
     let skip = |bytes: &[u8], mut at: usize| {
         while at < bytes.len() && (bytes[at] as char).is_whitespace() {
             at += 1;
         }
         at
     };
-    i = skip(bytes, i);
+    let mut i = skip(bytes, 0);
     if i >= bytes.len() || bytes[i] != b'{' {
         return map;
     }
@@ -266,10 +276,6 @@ fn parse_flat(text: &str) -> HashMap<String, String> {
         i = skip(bytes, i);
         if i >= bytes.len() || bytes[i] == b'}' {
             break;
-        }
-        if bytes[i] == b',' {
-            i += 1;
-            continue;
         }
         if bytes[i] != b'"' {
             i += 1;
@@ -281,18 +287,17 @@ fn parse_flat(text: &str) -> HashMap<String, String> {
             break;
         }
         i = skip(bytes, i + 1);
-        let value;
-        if i < bytes.len() && bytes[i] == b'"' {
+        let value = if i < bytes.len() && bytes[i] == b'"' {
             let (text, next) = read_json_string(bytes, i);
-            value = text;
             i = next;
+            text
         } else {
             let start = i;
             while i < bytes.len() && bytes[i] != b',' && bytes[i] != b'}' {
                 i += 1;
             }
-            value = String::from_utf8_lossy(&bytes[start..i]).trim().to_string();
-        }
+            String::from_utf8_lossy(&bytes[start..i]).trim().to_string()
+        };
         map.insert(key, value);
     }
     map
@@ -323,7 +328,7 @@ fn serialize_flat(map: &HashMap<String, String>) -> String {
     keys.sort_unstable();
     let cap = 3 + keys
         .iter()
-        .map(|key| key.len() + map[*key].len() + 6)
+        .map(|k| k.len() + map[*k].len() + 6)
         .sum::<usize>();
     let mut out = String::with_capacity(cap);
     out.push('{');
@@ -344,7 +349,6 @@ fn serialize_flat(map: &HashMap<String, String>) -> String {
 struct LogLock {
     path: PathBuf,
 }
-
 impl Drop for LogLock {
     fn drop(&mut self) {
         let _ = fs::remove_dir(&self.path);
@@ -352,7 +356,7 @@ impl Drop for LogLock {
 }
 
 fn log_key(line: &str) -> &str {
-    line.find("] ").map(|at| &line[at + 2..]).unwrap_or(line)
+    line.find("] ").map_or(line, |at| &line[at + 2..])
 }
 
 struct LogIndex {
@@ -360,13 +364,10 @@ struct LogIndex {
     lines: usize,
     offsets: HashMap<String, u64>,
 }
-
 static LOG_INDEX: Mutex<Option<LogIndex>> = Mutex::new(None);
 
 fn build_log_index(path: &Path) -> LogIndex {
-    let mut offsets = HashMap::new();
-    let mut lines = 0usize;
-    let mut len = 0u64;
+    let (mut offsets, mut lines, mut len) = (HashMap::new(), 0usize, 0u64);
     if let Ok(bytes) = fs::read(path) {
         len = bytes.len() as u64;
         let text = String::from_utf8_lossy(&bytes);
@@ -407,7 +408,7 @@ fn stamp_from_meta(meta: &fs::Metadata) -> FileStamp {
 }
 
 fn file_stamp(path: &Path) -> Option<FileStamp> {
-    fs::metadata(path).ok().map(|meta| stamp_from_meta(&meta))
+    fs::metadata(path).ok().map(|m| stamp_from_meta(&m))
 }
 
 #[derive(Default)]
@@ -421,7 +422,7 @@ struct PrefCache {
 
 impl PrefCache {
     fn update(&mut self, stamp: Option<FileStamp>, map: HashMap<String, String>) {
-        self.log_rank = level_rank(map.get("LogLevel").map(String::as_str).unwrap_or("Error"));
+        self.log_rank = level_rank(map.get("LogLevel").map_or("Error", String::as_str));
         self.log_cap = log_buffer_cap(map.get("LogBuffer").map(String::as_str));
         self.stamp = stamp;
         self.map = map;
@@ -437,8 +438,9 @@ struct Store {
 
 impl Store {
     fn new() -> Store {
-        let dir = std::env::var("VINNET_CORE").unwrap_or_else(|_| CORE_DEFAULT.to_string());
-        Store::with_dir(PathBuf::from(dir))
+        Store::with_dir(PathBuf::from(
+            std::env::var("VINNET_CORE").unwrap_or_else(|_| CORE_DEFAULT.to_string()),
+        ))
     }
 
     fn with_dir(dir: PathBuf) -> Store {
@@ -464,12 +466,11 @@ impl Store {
         if !guard.valid || guard.stamp != current {
             let (stamp, map) = match File::open(&path) {
                 Ok(mut file) => {
-                    let stamp = file.metadata().ok().map(|meta| stamp_from_meta(&meta));
+                    let stamp = file.metadata().ok().map(|m| stamp_from_meta(&m));
                     let mut text = String::new();
-                    let map = match file.read_to_string(&mut text) {
-                        Ok(_) => parse_flat(&text),
-                        Err(_) => HashMap::new(),
-                    };
+                    let map = file
+                        .read_to_string(&mut text)
+                        .map_or_else(|_| HashMap::new(), |_| parse_flat(&text));
                     (stamp, map)
                 }
                 Err(_) => (None, HashMap::new()),
@@ -481,13 +482,13 @@ impl Store {
 
     fn read_map_raw(&self, name: &str) -> HashMap<String, String> {
         fs::read_to_string(self.path(name))
-            .map(|text| parse_flat(&text))
+            .map(|t| parse_flat(&t))
             .unwrap_or_default()
     }
 
     fn read_map(&self, name: &str) -> HashMap<String, String> {
         if name == PREF_FILE {
-            self.with_prefs(|cache| cache.map.clone())
+            self.with_prefs(|c| c.map.clone())
         } else {
             self.read_map_raw(name)
         }
@@ -498,11 +499,10 @@ impl Store {
         let ok = atomic_write(&path, serialize_flat(map).as_bytes());
         if ok && name == PREF_FILE {
             let stamp = file_stamp(&path);
-            let mut guard = self
-                .pref_cache
+            self.pref_cache
                 .lock()
-                .unwrap_or_else(|err| err.into_inner());
-            guard.update(stamp, map.clone());
+                .unwrap_or_else(|e| e.into_inner())
+                .update(stamp, map.clone());
         }
         ok
     }
@@ -517,49 +517,39 @@ impl Store {
     fn lock(&self) -> Option<FileLock> {
         lock_exclusive(&self.path(".State.lock"))
     }
-
     fn instance_lock(&self) -> Option<FileLock> {
         lock_exclusive(&self.path(".Daemon.lock"))
     }
 
     fn pref(&self, id: &str) -> Option<String> {
-        let mut prefixed = String::with_capacity(5 + id.len());
-        prefixed.push_str("Pref:");
-        prefixed.push_str(id);
-        self.with_prefs(|cache| {
-            cache
-                .map
-                .get(&prefixed)
-                .or_else(|| cache.map.get(id))
-                .cloned()
-        })
+        let prefixed = format!("Pref:{id}");
+        self.with_prefs(|c| c.map.get(&prefixed).or_else(|| c.map.get(id)).cloned())
     }
 
     fn set_pref(&self, id: &str, value: &str) -> bool {
         self.update_map(PREF_FILE, |map| {
-            map.insert(format!("Pref:{}", id), value.to_string());
+            map.insert(format!("Pref:{id}"), value.to_string());
             map.remove(id);
         })
     }
 
     fn set_pref_locked(&self, id: &str, value: &str) -> bool {
         let mut map = self.read_map_raw(PREF_FILE);
-        map.insert(format!("Pref:{}", id), value.to_string());
+        map.insert(format!("Pref:{id}"), value.to_string());
         map.remove(id);
         self.write_map(PREF_FILE, &map)
     }
 
     fn clear_pref(&self, id: &str) -> bool {
         self.update_map(PREF_FILE, |map| {
-            map.remove(&format!("Pref:{}", id));
+            map.remove(&format!("Pref:{id}"));
             map.remove(id);
         })
     }
 
     fn language(&self) -> String {
-        self.with_prefs(|cache| {
-            cache
-                .map
+        self.with_prefs(|c| {
+            c.map
                 .get("Language")
                 .cloned()
                 .unwrap_or_else(|| "English".to_string())
@@ -567,17 +557,16 @@ impl Store {
     }
 
     fn profiles(&self) -> HashMap<String, String> {
-        self.with_prefs(|cache| {
-            cache
-                .map
+        self.with_prefs(|c| {
+            c.map
                 .iter()
-                .filter_map(|(key, value)| {
-                    if value != "Gaming" && value != "Multitasking" {
+                .filter_map(|(k, v)| {
+                    if v != "Gaming" && v != "Multitasking" {
                         return None;
                     }
-                    key.strip_prefix("Profile:")
-                        .filter(|package| valid_package(package))
-                        .map(|package| (package.to_string(), value.clone()))
+                    k.strip_prefix("Profile:")
+                        .filter(|p| valid_package(p))
+                        .map(|p| (p.to_string(), v.clone()))
                 })
                 .collect()
         })
@@ -585,7 +574,7 @@ impl Store {
 
     fn set_profile(&self, package: &str, profile: &str) -> bool {
         self.update_map(PREF_FILE, |map| {
-            let key = format!("Profile:{}", package);
+            let key = format!("Profile:{package}");
             if profile == "None" {
                 map.remove(&key);
             } else {
@@ -595,18 +584,13 @@ impl Store {
     }
 
     fn log(&self, level: &str, message: &str) {
-        let (should_log, cap, rank) = self.with_prefs(|cache| {
-            (
-                level_rank(level) <= cache.log_rank,
-                cache.log_cap,
-                cache.log_rank,
-            )
-        });
+        let (should_log, cap, rank) =
+            self.with_prefs(|c| (level_rank(level) <= c.log_rank, c.log_cap, c.log_rank));
         if !should_log {
             return;
         }
         let stamp = stamp_text();
-        let lock_path = self.path(&format!("{}.lock", LOG_FILE));
+        let lock_path = self.path(&format!("{LOG_FILE}.lock"));
         let mut guard = None;
         for attempt in 0..100 {
             if fs::create_dir(&lock_path).is_ok() {
@@ -623,9 +607,8 @@ impl Store {
         if guard.is_none() {
             return;
         }
-        let letter = level.chars().next().unwrap_or('I');
-        let key = format!("{} {}", letter, message);
-        let line = format!("[{}] {}\n", stamp, key);
+        let key = format!("{} {message}", level.chars().next().unwrap_or('I'));
+        let line = format!("[{stamp}] {key}\n");
         let mut leftovers = false;
         if let Ok(mut file) = OpenOptions::new()
             .read(true)
@@ -633,9 +616,9 @@ impl Store {
             .create(true)
             .open(self.path(LOG_FILE))
         {
-            let len = file.metadata().map(|meta| meta.len()).unwrap_or(0);
-            let mut index = LOG_INDEX.lock().unwrap_or_else(|err| err.into_inner());
-            if index.as_ref().map(|known| known.len) != Some(len) {
+            let len = file.metadata().map_or(0, |m| m.len());
+            let mut index = LOG_INDEX.lock().unwrap_or_else(|e| e.into_inner());
+            if index.as_ref().map(|k| k.len) != Some(len) {
                 *index = Some(build_log_index(&self.path(LOG_FILE)));
             }
             if let Some(known) = index.as_mut() {
@@ -663,11 +646,7 @@ impl Store {
                 }
             }
         }
-        if leftovers {
-            self.compact_log(cap, rank, true);
-        } else {
-            self.compact_log(cap, rank, false);
-        }
+        self.compact_log(cap, rank, leftovers);
     }
 
     fn compact_log(&self, cap: usize, max_rank: u8, force: bool) {
@@ -694,18 +673,15 @@ impl Store {
             })
             .collect();
         let mut last: HashMap<&str, usize> = HashMap::with_capacity(kept.len());
-        for (index, line) in kept.iter().enumerate() {
-            last.insert(log_key(line), index);
+        for (i, line) in kept.iter().enumerate() {
+            last.insert(log_key(line), i);
         }
-        let mut unique: Vec<&str> = Vec::with_capacity(kept.len());
-        for (index, line) in kept.iter().enumerate() {
-            if last.get(log_key(line)) == Some(&index) {
-                unique.push(line);
-            }
-        }
-        let budget = cap / 2;
-        let mut used = 0usize;
-        let mut start = unique.len();
+        let unique: Vec<&str> = kept
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &l)| (last.get(log_key(l)) == Some(&i)).then_some(l))
+            .collect();
+        let (budget, mut used, mut start) = (cap / 2, 0usize, unique.len());
         while start > 0 {
             let next = unique[start - 1].len() + 1;
             if used + next > budget {
@@ -724,8 +700,7 @@ impl Store {
             offset += line.len() as u64 + 1;
         }
         if atomic_write_opt(&path, out.as_bytes(), false) {
-            let mut index = LOG_INDEX.lock().unwrap_or_else(|err| err.into_inner());
-            *index = Some(LogIndex {
+            *LOG_INDEX.lock().unwrap_or_else(|e| e.into_inner()) = Some(LogIndex {
                 len: offset,
                 lines: unique.len() - start,
                 offsets,
@@ -787,28 +762,24 @@ fn lock_exclusive(path: &Path) -> Option<FileLock> {
     unsafe extern "C" {
         fn flock(fd: i32, operation: i32) -> i32;
     }
-    const LOCK_EX: i32 = 2;
     let file = OpenOptions::new()
         .create(true)
         .read(true)
         .write(true)
         .open(path)
         .ok()?;
-    if unsafe { flock(file.as_raw_fd(), LOCK_EX) } != 0 {
-        return None;
-    }
-    Some(FileLock { _file: file })
+    (unsafe { flock(file.as_raw_fd(), 2) } == 0).then_some(FileLock { _file: file })
 }
 
 #[cfg(not(unix))]
 fn lock_exclusive(path: &Path) -> Option<FileLock> {
-    let file = OpenOptions::new()
+    OpenOptions::new()
         .create(true)
         .read(true)
         .write(true)
         .open(path)
-        .ok()?;
-    Some(FileLock { _file: file })
+        .ok()
+        .map(|_file| FileLock { _file })
 }
 
 #[derive(Clone, Debug)]
@@ -820,17 +791,18 @@ enum Prior {
 impl Prior {
     fn encode(&self) -> String {
         match self {
-            Prior::Value { norm, raw } => match raw {
-                Some(raw) => format!("V|{}|{}", norm, raw),
-                None => format!("V|{}|", norm),
-            },
-            Prior::Qdisc(list) => {
-                let body: Vec<String> = list
-                    .iter()
-                    .map(|(iface, disc)| format!("{}={}", iface, disc))
-                    .collect();
-                format!("Q|{}", body.join(","))
-            }
+            Prior::Value {
+                norm,
+                raw: Some(raw),
+            } => format!("V|{norm}|{raw}"),
+            Prior::Value { norm, raw: None } => format!("V|{norm}|"),
+            Prior::Qdisc(list) => format!(
+                "Q|{}",
+                list.iter()
+                    .map(|(i, d)| format!("{i}={d}"))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
         }
     }
 
@@ -839,24 +811,17 @@ impl Prior {
         match parts.next()? {
             "V" => Some(Prior::Value {
                 norm: parts.next()?.to_string(),
-                raw: parts
-                    .next()
-                    .filter(|raw| !raw.is_empty())
-                    .map(str::to_string),
+                raw: parts.next().filter(|r| !r.is_empty()).map(str::to_string),
             }),
-            "Q" => {
-                let list = parts
+            "Q" => Some(Prior::Qdisc(
+                parts
                     .next()
                     .unwrap_or("")
                     .split(',')
-                    .filter(|entry| !entry.is_empty())
-                    .filter_map(|entry| {
-                        let (iface, disc) = entry.split_once('=')?;
-                        Some((iface.to_string(), disc.to_string()))
-                    })
-                    .collect();
-                Some(Prior::Qdisc(list))
-            }
+                    .filter_map(|e| e.split_once('='))
+                    .map(|(i, d)| (i.to_string(), d.to_string()))
+                    .collect(),
+            )),
             _ => None,
         }
     }
@@ -877,25 +842,22 @@ struct Runtime {
 
 fn load_runtime(store: &Store) -> Runtime {
     let mut runtime = Runtime::default();
-    let text = match fs::read_to_string(store.path("Runtime.state")) {
-        Ok(text) => text,
-        Err(_) => return runtime,
+    let Ok(text) = fs::read_to_string(store.path("Runtime.state")) else {
+        return runtime;
     };
     for line in text.lines() {
-        if let Some(value) = line.strip_prefix("package=") {
-            runtime.package = Some(value.to_string());
-        } else if let Some(value) = line.strip_prefix("profile=") {
-            runtime.profile = Some(value.to_string());
-        } else if let Some(value) = line.strip_prefix("apply=") {
-            let mut parts = value.splitn(2, '|');
-            if let (Some(id), Some(raw)) = (parts.next(), parts.next())
-                && let Some(prior) = Prior::decode(raw)
-            {
-                runtime.applied.push(Applied {
-                    id: id.to_string(),
-                    prior,
-                });
-            }
+        if let Some(v) = line.strip_prefix("package=") {
+            runtime.package = Some(v.to_string());
+        } else if let Some(v) = line.strip_prefix("profile=") {
+            runtime.profile = Some(v.to_string());
+        } else if let Some(v) = line.strip_prefix("apply=")
+            && let Some((id, raw)) = v.split_once('|')
+            && let Some(prior) = Prior::decode(raw)
+        {
+            runtime.applied.push(Applied {
+                id: id.to_string(),
+                prior,
+            });
         }
     }
     runtime
@@ -904,10 +866,10 @@ fn load_runtime(store: &Store) -> Runtime {
 fn save_runtime_mode(store: &Store, runtime: &Runtime, sync: bool) {
     let mut text = String::with_capacity(32 + runtime.applied.len() * 64);
     if let Some(package) = &runtime.package {
-        let _ = writeln!(text, "package={}", package);
+        let _ = writeln!(text, "package={package}");
     }
     if let Some(profile) = &runtime.profile {
-        let _ = writeln!(text, "profile={}", profile);
+        let _ = writeln!(text, "profile={profile}");
     }
     for applied in &runtime.applied {
         let _ = writeln!(text, "apply={}|{}", applied.id, applied.prior.encode());
@@ -918,11 +880,6 @@ fn save_runtime_mode(store: &Store, runtime: &Runtime, sync: bool) {
 fn save_runtime(store: &Store, runtime: &Runtime) {
     save_runtime_mode(store, runtime, true);
 }
-
-const SAMPLE_INTERVAL: Duration = Duration::from_secs(5);
-const UI_WINDOW: Duration = Duration::from_secs(20);
-const IDLE_POLL: Duration = Duration::from_millis(500);
-const LOSS_WINDOW: usize = 20;
 
 struct Monitor {
     last: Option<Instant>,
@@ -944,15 +901,12 @@ impl Monitor {
     }
 
     fn heartbeat(&self, store: &Store) -> bool {
-        if store.path(".UIHidden").exists() {
-            return false;
-        }
-        fs::metadata(pid_path(store))
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|time| time.elapsed().ok())
-            .map(|age| age <= UI_WINDOW)
-            .unwrap_or(false)
+        !store.path(".UIHidden").exists()
+            && fs::metadata(pid_path(store))
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age <= UI_WINDOW)
     }
 
     fn push_sample(&mut self, ok: bool) {
@@ -981,26 +935,22 @@ impl Monitor {
         for _ in count..2 {
             self.push_sample(false);
         }
-
         if count == 0 {
             store.log("Debug", "monitor | no reply");
             return;
         }
-        let failures = self.loss.iter().filter(|ok| !**ok).count();
-        let loss = failures * 100 / self.loss.len();
-        let sum: f64 = rtts[..count].iter().sum();
-        let latency = (sum / count as f64).round() as i64;
+
+        let loss = self.loss.iter().filter(|ok| !**ok).count() * 100 / self.loss.len();
+        let latency = (rtts[..count].iter().sum::<f64>() / count as f64).round() as i64;
         let jitter = if count > 1 {
             (rtts[1] - rtts[0]).abs().round() as i64
         } else {
             0
         };
-
         let values = (latency, jitter, loss);
         let due = self
             .last_write
-            .map(|at| at.elapsed() >= Duration::from_secs(20))
-            .unwrap_or(true);
+            .is_none_or(|at| at.elapsed() >= Duration::from_secs(20));
         if due || self.last_values != Some(values) {
             self.write_metrics(store, latency, jitter, loss);
             self.last_values = Some(values);
@@ -1008,18 +958,15 @@ impl Monitor {
         }
         store.log(
             "Debug",
-            &format!(
-                "monitor | latency {} ms, jitter {} ms, loss {}%",
-                latency, jitter, loss
-            ),
+            &format!("monitor | latency {latency} ms, jitter {jitter} ms, loss {loss}%"),
         );
     }
 
     fn next_due(&self) -> Option<Duration> {
-        Some(match self.last {
-            Some(at) => SAMPLE_INTERVAL.saturating_sub(at.elapsed()),
-            None => IDLE_POLL,
-        })
+        Some(
+            self.last
+                .map_or(IDLE_POLL, |at| SAMPLE_INTERVAL.saturating_sub(at.elapsed())),
+        )
     }
 
     fn write_metrics(&mut self, store: &Store, latency: i64, jitter: i64, loss: usize) {
@@ -1031,23 +978,16 @@ impl Monitor {
                 let text = fs::read_to_string(&path).unwrap_or_default();
                 let inner = text
                     .find(",\"Latency\"")
-                    .map(|idx| text[..idx].trim_start_matches('{'))
-                    .unwrap_or("");
+                    .map_or("", |idx| text[..idx].trim_start_matches('{'));
                 if inner.is_empty() {
                     String::new()
                 } else {
-                    format!("{},", inner)
+                    format!("{inner},")
                 }
             }
         };
-        let mut json = String::with_capacity(prefix.len() + 72);
-        let _ = write!(
-            json,
-            "{{{}\"Latency\":{},\"Jitter\":{},\"Loss\":{},\"Timestamp\":{}}}\n",
-            prefix,
-            latency,
-            jitter,
-            loss,
+        let json = format!(
+            "{{{prefix}\"Latency\":{latency},\"Jitter\":{jitter},\"Loss\":{loss},\"Timestamp\":{}}}\n",
             epoch()
         );
         if atomic_write_opt(&path, json.as_bytes(), false) {
@@ -1057,8 +997,7 @@ impl Monitor {
 }
 
 fn parse_ping_rtts(text: &str) -> ([f64; 2], usize) {
-    let mut rtts = [0.0; 2];
-    let mut count = 0;
+    let (mut rtts, mut count) = ([0.0; 2], 0);
     for line in text.lines() {
         let Some(pos) = line.find("time=") else {
             continue;
@@ -1087,14 +1026,12 @@ fn ping_pair(host: &str) -> ([f64; 2], usize) {
     else {
         return ([0.0; 2], 0);
     };
-    let text = String::from_utf8_lossy(&output.stdout);
-    parse_ping_rtts(&text)
+    parse_ping_rtts(&String::from_utf8_lossy(&output.stdout))
 }
 
 fn stdout_trim(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
-
 fn run_command(program: &str, args: &[&str]) -> Option<Output> {
     Command::new(program)
         .args(args)
@@ -1102,28 +1039,22 @@ fn run_command(program: &str, args: &[&str]) -> Option<Output> {
         .output()
         .ok()
 }
-
 fn sysctl_path(key: &str) -> PathBuf {
     PathBuf::from("/proc/sys").join(key.replace('.', "/"))
 }
-
 fn sysctl_read(key: &str) -> Option<String> {
     let text = fs::read_to_string(sysctl_path(key)).ok()?;
     let value = text.trim();
-    if value.is_empty() {
-        None
-    } else {
-        Some(value.to_string())
-    }
+    (!value.is_empty()).then(|| value.to_string())
 }
 
 fn sysctl_write(key: &str, value: &str) -> Result<(), String> {
     let mut file = OpenOptions::new()
         .write(true)
         .open(sysctl_path(key))
-        .map_err(|error| format!("sysctl {} failed: {}", key, error))?;
-    file.write_all(format!("{}\n", value).as_bytes())
-        .map_err(|error| format!("sysctl {} failed: {}", key, error))
+        .map_err(|e| format!("sysctl {key} failed: {e}"))?;
+    file.write_all(format!("{value}\n").as_bytes())
+        .map_err(|e| format!("sysctl {key} failed: {e}"))
 }
 
 fn cmd_wifi(args: &[&str]) -> Result<(), String> {
@@ -1144,19 +1075,19 @@ fn cmd_wifi(args: &[&str]) -> Result<(), String> {
 }
 
 fn ip_reach_apply(value: &str) -> Result<(), String> {
-    let set = if value == "ON" { "disabled" } else { "enabled" };
-    cmd_wifi(&["set-ipreach-disconnect", set])
+    cmd_wifi(&[
+        "set-ipreach-disconnect",
+        if value == "ON" { "disabled" } else { "enabled" },
+    ])
 }
 
 fn ip_reach_live() -> Option<String> {
     let output = run_command("cmd", &["wifi", "get-ipreach-disconnect"])?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = stdout_trim(&output);
-    if text.is_empty() {
-        return None;
-    }
+    let text = output
+        .status
+        .success()
+        .then(|| stdout_trim(&output))
+        .filter(|s| !s.is_empty())?;
     Some(if text.contains("false") { "ON" } else { "OFF" }.to_string())
 }
 
@@ -1176,10 +1107,11 @@ fn low_latency_apply(store: &Store, value: &str) -> Result<(), String> {
         }
         return result;
     }
-    let low = cmd_wifi(&["force-low-latency-mode", "disabled"]);
-    let high = cmd_wifi(&["force-hi-perf-mode", "disabled"]);
-    match (low, high) {
-        (Err(low), Err(high)) => Err(format!("{} | {}", low, high)),
+    match (
+        cmd_wifi(&["force-low-latency-mode", "disabled"]),
+        cmd_wifi(&["force-hi-perf-mode", "disabled"]),
+    ) {
+        (Err(low), Err(high)) => Err(format!("{low} | {high}")),
         _ => Ok(()),
     }
 }
@@ -1187,7 +1119,6 @@ fn low_latency_apply(store: &Store, value: &str) -> Result<(), String> {
 fn low_latency_mask(text: &str) -> Option<u64> {
     let mut records = text.split("Dump of ClientModeImpl");
     records.next();
-    let mut completed = None;
     for record in records {
         if record.contains("curState=<QUIT>") || !record.contains("Supplicant state: COMPLETED") {
             continue;
@@ -1200,17 +1131,15 @@ fn low_latency_mask(text: &str) -> Option<u64> {
             let mut fields = line
                 .trim_start()
                 .split(|ch: char| ch.is_whitespace() || ch == ':' || ch == '=')
-                .filter(|part| !part.is_empty());
+                .filter(|p| !p.is_empty());
             fields.next();
             if let Some(value) = fields.next() {
                 mask = Some(value.parse::<u64>().unwrap_or(0));
             }
         }
-        if completed.is_none() {
-            completed = mask;
-        }
+        return mask;
     }
-    completed
+    None
 }
 
 fn low_latency_live() -> Option<String> {
@@ -1220,7 +1149,7 @@ fn low_latency_live() -> Option<String> {
     }
     let mask = low_latency_mask(&String::from_utf8_lossy(&output.stdout))?;
     Some(
-        if mask % 4 == 2 || mask % 4 == 3 {
+        if matches!(mask % 4, 2 | 3) {
             "ON"
         } else {
             "OFF"
@@ -1232,7 +1161,7 @@ fn low_latency_live() -> Option<String> {
 fn tc_bin() -> Option<&'static str> {
     static TC: OnceLock<Option<&'static str>> = OnceLock::new();
     *TC.get_or_init(|| {
-        const CANDIDATES: [&str; 8] = [
+        [
             "tc",
             "/sbin/tc",
             "/product/bin/tc",
@@ -1241,16 +1170,16 @@ fn tc_bin() -> Option<&'static str> {
             "/system/xbin/tc",
             "/odm/bin/tc",
             "/vendor/bin/tc",
-        ];
-        CANDIDATES.into_iter().find(|path| {
+        ]
+        .into_iter()
+        .find(|path| {
             Command::new(path)
                 .arg("-V")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status()
-                .map(|status| status.success())
-                .unwrap_or(false)
+                .is_ok_and(|s| s.success())
         })
     })
 }
@@ -1304,22 +1233,21 @@ fn interface_eligible(name: &str) -> bool {
         "wlan", "rmnet", "ccmni", "seth_lte", "sipa", "pdp", "ppp", "wwan", "eth", "enp", "ens",
         "eno",
     ];
-    if name == "lo" || name == "rmnet_ctl" || SKIP.iter().any(|prefix| name.starts_with(prefix)) {
+    if name == "lo" || name == "rmnet_ctl" || SKIP.iter().any(|p| name.starts_with(p)) {
         return false;
     }
-    name == "gprs" || ALLOW.iter().any(|prefix| name.starts_with(prefix))
+    name == "gprs" || ALLOW.iter().any(|p| name.starts_with(p))
 }
 
 fn interface_up(name: &str) -> bool {
-    let Ok(text) = fs::read_to_string(format!("/sys/class/net/{}/flags", name)) else {
+    let Ok(text) = fs::read_to_string(format!("/sys/class/net/{name}/flags")) else {
         return false;
     };
     let text = text.trim();
-    let flags = match text.strip_prefix("0x") {
-        Some(hex) => u32::from_str_radix(hex, 16),
-        None => text.parse::<u32>(),
-    };
-    flags.map(|value| value & 1 == 1).unwrap_or(false)
+    let flags = text
+        .strip_prefix("0x")
+        .map_or_else(|| text.parse::<u32>(), |hex| u32::from_str_radix(hex, 16));
+    flags.is_ok_and(|value| value & 1 == 1)
 }
 
 fn net_interfaces() -> Vec<String> {
@@ -1327,9 +1255,9 @@ fn net_interfaces() -> Vec<String> {
         return Vec::new();
     };
     let mut names: Vec<String> = entries
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| interface_eligible(name) && interface_up(name))
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| interface_eligible(n) && interface_up(n))
         .collect();
     names.sort();
     names
@@ -1342,11 +1270,13 @@ fn qdisc_spec(store: &Store, key: &str, iface: &str) -> Option<String> {
         "cake" => {
             let up = store.pref("UpMbit").unwrap_or_default();
             let up = up.trim();
-            if up.is_empty() || !up.bytes().all(|byte| byte.is_ascii_digit()) {
+            if up.is_empty() || !up.bytes().all(|b| b.is_ascii_digit()) {
                 "cake besteffort".to_string()
             } else {
-                let mbit: u64 = up.parse().unwrap_or(0);
-                format!("cake bandwidth {}kbit besteffort", mbit * 900)
+                format!(
+                    "cake bandwidth {}kbit besteffort",
+                    up.parse::<u64>().unwrap_or(0) * 900
+                )
             }
         }
         "fq" => "fq limit 1000 flow_limit 50".to_string(),
@@ -1356,10 +1286,10 @@ fn qdisc_spec(store: &Store, key: &str, iface: &str) -> Option<String> {
         "fq_pie" => "fq_pie limit 1024 quantum 314b".to_string(),
         "hhf" => "hhf admit_bytes 32768 non_hh_weight 4".to_string(),
         "sfb" => {
-            let limit = fs::read_to_string(format!("/sys/class/net/{}/tx_queue_len", iface))
+            match fs::read_to_string(format!("/sys/class/net/{iface}/tx_queue_len"))
                 .ok()
-                .and_then(|text| text.trim().parse::<u64>().ok());
-            match limit {
+                .and_then(|t| t.trim().parse::<u64>().ok())
+            {
                 Some(len) => format!("sfb limit {} penalty_rate 500 penalty_burst 100", len / 5),
                 None => "sfb penalty_rate 500 penalty_burst 100".to_string(),
             }
@@ -1370,10 +1300,8 @@ fn qdisc_spec(store: &Store, key: &str, iface: &str) -> Option<String> {
 }
 
 fn is_handle(text: &str) -> bool {
-    match text.find(':') {
-        Some(at) => at > 0 && text[..at].bytes().all(|byte| byte.is_ascii_hexdigit()),
-        None => false,
-    }
+    text.find(':')
+        .is_some_and(|at| at > 0 && text[..at].bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 fn egress_lines(text: &str) -> Vec<(String, String)> {
@@ -1385,17 +1313,15 @@ fn egress_lines(text: &str) -> Vec<(String, String)> {
         }
         let kind = fields[1];
         let mut place = "";
-        let mut index = 2;
-        while index < fields.len() {
-            if fields[index] == "parent" {
-                place = fields.get(index + 1).copied().unwrap_or("");
+        for i in 2..fields.len() {
+            if fields[i] == "parent" {
+                place = fields.get(i + 1).copied().unwrap_or("");
                 break;
             }
-            if fields[index] == "root" {
+            if fields[i] == "root" {
                 place = "root";
                 break;
             }
-            index += 1;
         }
         if place == "root" {
             lines.push((kind.to_string(), "root".to_string()));
@@ -1415,10 +1341,10 @@ fn egress_lines(text: &str) -> Vec<(String, String)> {
 }
 
 fn qdisc_kind(lines: &[(String, String)]) -> String {
-    let kids: Vec<&(String, String)> = lines.iter().filter(|(_, place)| place != "root").collect();
+    let kids: Vec<&(String, String)> = lines.iter().filter(|(_, p)| p != "root").collect();
     if !kids.is_empty() {
         let first = &kids[0].0;
-        return if kids.iter().all(|(kind, _)| kind == first) {
+        return if kids.iter().all(|(k, _)| k == first) {
             first.clone()
         } else {
             "custom".to_string()
@@ -1426,15 +1352,12 @@ fn qdisc_kind(lines: &[(String, String)]) -> String {
     }
     lines
         .iter()
-        .find(|(_, place)| place == "root")
-        .map(|(kind, _)| kind.clone())
-        .unwrap_or_else(|| "none".to_string())
+        .find(|(_, p)| p == "root")
+        .map_or_else(|| "none".to_string(), |(k, _)| k.clone())
 }
 
 fn tc_replace(args: &[&str]) -> bool {
-    tc(args)
-        .map(|output| output.status.success())
-        .unwrap_or(false)
+    tc(args).is_some_and(|o| o.status.success())
 }
 
 fn qdisc_apply_interface(iface: &str, spec: &str) -> Result<(), String> {
@@ -1445,31 +1368,30 @@ fn qdisc_apply_interface(iface: &str, spec: &str) -> Result<(), String> {
     let mut lines = egress_lines(&String::from_utf8_lossy(&output.stdout));
     let mut kids: Vec<(String, String)> = lines
         .iter()
-        .filter(|(_, place)| place != "root" && place != "lossy")
+        .filter(|(_, p)| p != "root" && p != "lossy")
         .cloned()
         .collect();
     let root_kind = lines
         .iter()
-        .find(|(_, place)| place == "root")
-        .map(|(kind, _)| kind.clone())
+        .find(|(_, p)| p == "root")
+        .map(|(k, _)| k.clone())
         .unwrap_or_default();
-    let lossy = lines.iter().any(|(_, place)| place == "lossy");
+    let lossy = lines.iter().any(|(_, p)| p == "lossy");
     if !kids.is_empty() || lossy {
         if kids.is_empty()
             && root_kind == "mq"
             && tc_replace(&["replace", "dev", iface, "root", "mq"])
+            && let Some(output) = tc(&["show", "dev", iface])
         {
-            if let Some(output) = tc(&["show", "dev", iface]) {
-                lines = egress_lines(&String::from_utf8_lossy(&output.stdout));
-                kids = lines
-                    .iter()
-                    .filter(|(_, place)| place != "root" && place != "lossy")
-                    .cloned()
-                    .collect();
-            }
+            lines = egress_lines(&String::from_utf8_lossy(&output.stdout));
+            kids = lines
+                .iter()
+                .filter(|(_, p)| p != "root" && p != "lossy")
+                .cloned()
+                .collect();
         }
         if kids.is_empty() {
-            return Err(format!("queues unaddressable | root {}", root_kind));
+            return Err(format!("queues unaddressable | root {root_kind}"));
         }
         let mut changed = false;
         for (_, handle) in &kids {
@@ -1507,12 +1429,11 @@ fn qdisc_apply_leaf(iface: &str, key: &str, spec: &str) -> Result<(), String> {
 
 fn apply_qdisc(store: &Store, key: &str, target: &str) -> Result<(), String> {
     tc_bin().ok_or_else(|| "tc unavailable".to_string())?;
-    qdisc_spec(store, key, "").ok_or_else(|| format!("{} is not a supported value", key))?;
+    qdisc_spec(store, key, "").ok_or_else(|| format!("{key} is not a supported value"))?;
     if target != "all" {
-        return match qdisc_spec(store, key, target) {
-            Some(spec) => qdisc_apply_leaf(target, key, &spec),
-            None => Err(format!("{} is not a supported value", key)),
-        };
+        return qdisc_spec(store, key, target)
+            .ok_or_else(|| format!("{key} is not a supported value"))
+            .and_then(|spec| qdisc_apply_leaf(target, key, &spec));
     }
     let interfaces = net_interfaces();
     if interfaces.is_empty() {
@@ -1537,17 +1458,18 @@ fn qdisc_list() -> Vec<(String, String)> {
     if tc_bin().is_none() {
         return Vec::new();
     }
-    let mut list = Vec::new();
-    for iface in net_interfaces() {
-        let kind = match tc(&["show", "dev", iface.as_str()]) {
-            Some(output) if output.status.success() => {
-                qdisc_kind(&egress_lines(&String::from_utf8_lossy(&output.stdout)))
-            }
-            _ => "unknown".to_string(),
-        };
-        list.push((iface, kind));
-    }
-    list
+    net_interfaces()
+        .into_iter()
+        .map(|iface| {
+            let kind = match tc(&["show", "dev", iface.as_str()]) {
+                Some(out) if out.status.success() => {
+                    qdisc_kind(&egress_lines(&String::from_utf8_lossy(&out.stdout)))
+                }
+                _ => "unknown".to_string(),
+            };
+            (iface, kind)
+        })
+        .collect()
 }
 
 fn real_disc(disc: &str) -> bool {
@@ -1570,22 +1492,18 @@ fn read_switch_raw(backend: Backend, entries: &[(&str, &str, &str)]) -> Option<S
         if value.is_empty() {
             return None;
         }
-        parts.push(format!("{}={}", key, value));
+        parts.push(format!("{key}={value}"));
     }
     Some(parts.join(";"))
 }
 
 fn normalize_switch(raw: &str, entries: &[(&str, &str, &str)]) -> String {
-    let map: HashMap<&str, &str> = raw
-        .split(';')
-        .filter_map(|part| part.split_once('='))
-        .collect();
-    let mut all_on = true;
-    let mut all_off = true;
+    let map: HashMap<&str, &str> = raw.split(';').filter_map(|p| p.split_once('=')).collect();
+    let (mut all_on, mut all_off) = (true, true);
     for (key, on, off) in entries {
         match map.get(key).copied() {
-            Some(value) if value == *on => all_off = false,
-            Some(value) if value == *off => all_on = false,
+            Some(v) if v == *on => all_off = false,
+            Some(v) if v == *off => all_on = false,
             _ => {
                 all_on = false;
                 all_off = false;
@@ -1593,12 +1511,13 @@ fn normalize_switch(raw: &str, entries: &[(&str, &str, &str)]) -> String {
         }
     }
     if all_on {
-        "ON".to_string()
+        "ON"
     } else if all_off {
-        "OFF".to_string()
+        "OFF"
     } else {
-        "MIXED".to_string()
+        "MIXED"
     }
+    .to_string()
 }
 
 fn write_switch(
@@ -1611,10 +1530,12 @@ fn write_switch(
         match backend {
             Backend::Settings => {
                 let output = run_command("settings", &["put", "global", key, raw])
-                    .ok_or_else(|| format!("settings unavailable for {}", key))?;
+                    .ok_or_else(|| format!("settings unavailable for {key}"))?;
                 if !output.status.success() {
-                    let error = String::from_utf8_lossy(&output.stderr).trim().to_string();
-                    return Err(format!("settings {} failed: {}", key, error));
+                    return Err(format!(
+                        "settings {key} failed: {}",
+                        String::from_utf8_lossy(&output.stderr).trim()
+                    ));
                 }
             }
             Backend::Sysctl => sysctl_write(key, raw)?,
@@ -1637,7 +1558,7 @@ fn restore_switch(backend: Backend, raw: &str) -> Result<(), String> {
                 }
                 .ok_or_else(|| "settings unavailable".to_string())?;
                 if !output.status.success() {
-                    return Err(format!("restore {} failed", key));
+                    return Err(format!("restore {key} failed"));
                 }
             }
             Backend::Sysctl => sysctl_write(key, value)?,
@@ -1648,17 +1569,15 @@ fn restore_switch(backend: Backend, raw: &str) -> Result<(), String> {
 
 fn live_state(id: &str) -> Option<String> {
     match find_tweak(id)?.kind {
-        Kind::Switch(backend, entries) => {
-            let raw = read_switch_raw(backend, entries)?;
-            Some(normalize_switch(&raw, entries))
-        }
-        Kind::SysctlValue(keys) => {
-            let mut parts = Vec::with_capacity(keys.len());
-            for key in keys {
-                parts.push(sysctl_read(key)?);
-            }
-            Some(parts.join("+"))
-        }
+        Kind::Switch(backend, entries) => Some(normalize_switch(
+            &read_switch_raw(backend, entries)?,
+            entries,
+        )),
+        Kind::SysctlValue(keys) => keys
+            .iter()
+            .map(|k| sysctl_read(k))
+            .collect::<Option<Vec<_>>>()
+            .map(|p| p.join("+")),
         Kind::Qdisc => {
             let mut current: Option<String> = None;
             for (_, disc) in qdisc_list() {
@@ -1667,7 +1586,7 @@ fn live_state(id: &str) -> Option<String> {
                 }
                 match &current {
                     None => current = Some(disc),
-                    Some(value) if *value != disc => return Some("MIXED".to_string()),
+                    Some(v) if *v != disc => return Some("MIXED".to_string()),
                     _ => {}
                 }
             }
@@ -1682,11 +1601,7 @@ fn capture_prior(id: &str) -> Option<Prior> {
     match find_tweak(id)?.kind {
         Kind::Qdisc => {
             let list = qdisc_list();
-            if list.is_empty() {
-                None
-            } else {
-                Some(Prior::Qdisc(list))
-            }
+            (!list.is_empty()).then_some(Prior::Qdisc(list))
         }
         Kind::Switch(backend, entries) => {
             let raw = read_switch_raw(backend, entries)?;
@@ -1725,16 +1640,13 @@ fn restore_prior(store: &Store, id: &str, prior: &Prior) -> Result<(), String> {
     match prior {
         Prior::Qdisc(list) => {
             for (iface, disc) in list {
-                if !real_disc(disc) {
-                    continue;
-                }
-                if apply_qdisc(store, disc, iface).is_err() {
-                    return Err(format!("restore {} on {} failed", disc, iface));
+                if real_disc(disc) && apply_qdisc(store, disc, iface).is_err() {
+                    return Err(format!("restore {disc} on {iface} failed"));
                 }
             }
             Ok(())
         }
-        Prior::Value { norm, raw } => match (raw, find_tweak(id).map(|tweak| tweak.kind)) {
+        Prior::Value { norm, raw } => match (raw, find_tweak(id).map(|t| t.kind)) {
             (Some(raw), Some(Kind::Switch(backend, _))) => restore_switch(backend, raw),
             _ => apply_tweak(store, id, norm, "all"),
         },
@@ -1750,14 +1662,11 @@ fn verify_prior(id: &str, prior: &Prior) -> bool {
         Prior::Qdisc(expected) => {
             let current = qdisc_list();
             expected.iter().all(|(iface, disc)| {
-                if !real_disc(disc) {
-                    return true;
-                }
-                current
-                    .iter()
-                    .find(|(name, _)| name == iface)
-                    .map(|(_, value)| value == disc)
-                    .unwrap_or(true)
+                !real_disc(disc)
+                    || current
+                        .iter()
+                        .find(|(n, _)| n == iface)
+                        .is_none_or(|(_, v)| v == disc)
             })
         }
         Prior::Value { norm, .. } => live_state(id).as_deref() == Some(norm.as_str()),
@@ -1767,7 +1676,6 @@ fn verify_prior(id: &str, prior: &Prior) -> bool {
 fn baseline_path(store: &Store) -> PathBuf {
     store.path("Baseline.state")
 }
-
 fn has_baseline_id(text: &str, id: &str) -> bool {
     text.lines().any(|line| {
         line.strip_prefix(id)
@@ -1777,27 +1685,19 @@ fn has_baseline_id(text: &str, id: &str) -> bool {
 
 fn record_baseline(store: &Store, id: &str, prior: &Prior) {
     let path = baseline_path(store);
-    if let Ok(text) = fs::read_to_string(&path)
-        && has_baseline_id(&text, id)
-    {
+    if fs::read_to_string(&path).is_ok_and(|t| has_baseline_id(&t, id)) {
         return;
     }
-    let mut file = match OpenOptions::new().create(true).append(true).open(&path) {
-        Ok(file) => file,
-        Err(_) => return,
-    };
-    let _ = writeln!(file, "{}|{}", id, prior.encode());
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(file, "{id}|{}", prior.encode());
+    }
 }
 
 fn baseline_show(store: &Store) {
     match fs::read_to_string(baseline_path(store)) {
-        Ok(text) => print!("{}", text),
+        Ok(t) => print!("{t}"),
         Err(_) => println!("EMPTY"),
     }
-}
-
-fn usable_package(package: &str) -> bool {
-    valid_package(package) && !transient_package(package)
 }
 
 fn transient_package(package: &str) -> bool {
@@ -1816,20 +1716,23 @@ fn valid_package(package: &str) -> bool {
         && package.contains('.')
         && package
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'_')
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_')
+}
+
+fn usable_package(package: &str) -> bool {
+    valid_package(package) && !transient_package(package)
 }
 
 fn package_from_text(text: &str) -> Option<String> {
-    for token in text.split(|ch: char| {
+    text.split(|ch: char| {
         ch.is_whitespace() || matches!(ch, ',' | '[' | ']' | '{' | '}' | '"' | '(' | ')')
-    }) {
-        if let Some((package, _)) = token.split_once('/')
-            && valid_package(package)
-        {
-            return Some(package.to_string());
-        }
-    }
-    None
+    })
+    .find_map(|token| {
+        token
+            .split_once('/')
+            .filter(|(p, _)| valid_package(p))
+            .map(|(p, _)| p.to_string())
+    })
 }
 
 fn stream_lines<T>(
@@ -1844,8 +1747,7 @@ fn stream_lines<T>(
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    let stdout = child.stdout.take()?;
-    let mut reader = BufReader::new(stdout);
+    let mut reader = BufReader::new(child.stdout.take()?);
     let mut buf = Vec::with_capacity(256);
     let mut found = None;
     loop {
@@ -1854,8 +1756,7 @@ fn stream_lines<T>(
             break;
         }
         let line = String::from_utf8_lossy(&buf);
-        let line = line.trim_end_matches(&['\r', '\n'][..]);
-        if let Some(value) = check(line) {
+        if let Some(value) = check(line.trim_end_matches(&['\r', '\n'][..])) {
             found = Some(value);
             break;
         }
@@ -1869,24 +1770,19 @@ fn stream_lines<T>(
 }
 
 fn top_package() -> Option<String> {
-    if let Some(package) = stream_lines("dumpsys", &["activity", "activities"], |line| {
-        if line.contains("topResumedActivity")
-            || line.contains("mResumedActivity")
-            || line.contains("topVisibleActivity")
-        {
-            package_from_text(line)
-        } else {
-            None
-        }
-    }) {
-        return Some(package);
-    }
-    stream_lines("dumpsys", &["window", "windows"], |line| {
-        if line.contains("mCurrentFocus") || line.contains("mFocusedApp") {
-            package_from_text(line)
-        } else {
-            None
-        }
+    stream_lines("dumpsys", &["activity", "activities"], |l| {
+        (l.contains("topResumedActivity")
+            || l.contains("mResumedActivity")
+            || l.contains("topVisibleActivity"))
+        .then(|| package_from_text(l))
+        .flatten()
+    })
+    .or_else(|| {
+        stream_lines("dumpsys", &["window", "windows"], |l| {
+            (l.contains("mCurrentFocus") || l.contains("mFocusedApp"))
+                .then(|| package_from_text(l))
+                .flatten()
+        })
     })
 }
 
@@ -1913,17 +1809,15 @@ enum Event {
 
 fn parse_event(line: &str) -> Option<Event> {
     if line.contains("screen_toggled:") {
-        let value = line.rsplit(':').next().unwrap_or("").trim();
-        return Some(Event::Screen(value != "0"));
+        return Some(Event::Screen(
+            line.rsplit(':').next().unwrap_or("").trim() != "0",
+        ));
     }
     if line.contains("am_focused_activity")
         || line.contains("am_resume_activity")
         || line.contains("wm_on_resume_called")
     {
-        return Some(match package_from_text(line) {
-            Some(package) => Event::Foreground(package),
-            None => Event::Resume,
-        });
+        return Some(package_from_text(line).map_or(Event::Resume, Event::Foreground));
     }
     None
 }
@@ -1956,18 +1850,16 @@ fn spawn_logcat(sender: mpsc::Sender<String>) -> Option<Child> {
 }
 
 fn toast_text(store: &Store, profile: &str) -> String {
-    let indonesian = store.language() == "Indonesian";
-    match (profile, indonesian) {
-        ("Gaming", true) => "Profil Gaming diterapkan".to_string(),
-        ("Multitasking", true) => "Profil Multitasking diterapkan".to_string(),
-        ("Gaming", false) => "Gaming profile applied".to_string(),
-        ("Multitasking", false) => "Multitasking profile applied".to_string(),
-        (_, true) => "Profil None diterapkan".to_string(),
-        (_, false) => "None profile applied".to_string(),
+    match (profile, store.language() == "Indonesian") {
+        ("Gaming", true) => "Profil Gaming diterapkan",
+        ("Multitasking", true) => "Profil Multitasking diterapkan",
+        ("Gaming", false) => "Gaming profile applied",
+        ("Multitasking", false) => "Multitasking profile applied",
+        (_, true) => "Profil None diterapkan",
+        (_, false) => "None profile applied",
     }
+    .to_string()
 }
-
-const OVERLAY_PACKAGE: &str = "org.VinNet.Toast";
 
 static OVERLAY_READY: AtomicBool = AtomicBool::new(false);
 static OVERLAY_PROBED_AT: AtomicU64 = AtomicU64::new(0);
@@ -1986,22 +1878,22 @@ fn overlay_apk_uncached() -> Option<PathBuf> {
     }
     let text = String::from_utf8_lossy(&output.stdout);
     let path = PathBuf::from(text.lines().next()?.trim().strip_prefix("package:")?);
-    if path.exists() { Some(path) } else { None }
+    path.exists().then_some(path)
 }
 
 fn overlay_apk() -> Option<PathBuf> {
     let cell = OVERLAY_APK.get_or_init(|| Mutex::new(None));
-    let guard = cell.lock().unwrap_or_else(|err| err.into_inner());
-    if let Some(path) = guard.as_ref()
-        && path.exists()
+    if let Some(path) = cell
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .filter(|p| p.exists())
     {
         return Some(path.clone());
     }
-    drop(guard);
     let found = overlay_apk_uncached();
     if let Some(ref path) = found {
-        let mut guard = cell.lock().unwrap_or_else(|err| err.into_inner());
-        *guard = Some(path.clone());
+        *cell.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.clone());
         OVERLAY_READY.store(true, Ordering::Relaxed);
     }
     found
@@ -2023,9 +1915,10 @@ fn probe_overlay_ready() {
     let found = overlay_apk_uncached();
     let ready = found.is_some();
     if let Some(path) = found {
-        let cell = OVERLAY_APK.get_or_init(|| Mutex::new(None));
-        let mut guard = cell.lock().unwrap_or_else(|err| err.into_inner());
-        *guard = Some(path);
+        *OVERLAY_APK
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(path);
     }
     OVERLAY_READY.store(ready, Ordering::Relaxed);
 }
@@ -2053,22 +1946,17 @@ fn quiet_overlay_notification() {
         QUIET_DONE.store(false, Ordering::Relaxed);
         return;
     };
-    let child = match Command::new("/system/bin/app_process")
-        .arg("/system/bin")
-        .arg("org.VinNet.Toast.Quiet")
+    match Command::new("/system/bin/app_process")
+        .args(["/system/bin", "org.VinNet.Toast.Quiet"])
         .env("CLASSPATH", apk)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
     {
-        Ok(child) => child,
-        Err(_) => {
-            QUIET_DONE.store(false, Ordering::Relaxed);
-            return;
-        }
-    };
-    wait_bounded(child, Duration::from_millis(2000));
+        Ok(child) => wait_bounded(child, Duration::from_millis(2000)),
+        Err(_) => QUIET_DONE.store(false, Ordering::Relaxed),
+    }
 }
 
 fn warm_toast(store: &Store) {
@@ -2078,14 +1966,20 @@ fn warm_toast(store: &Store) {
         return;
     }
     quiet_overlay_notification();
-    let mut warm = Command::new("/system/bin/am");
-    warm.args(["broadcast", "-a", "org.VinNet.Toast.WARM"])
-        .args(["-n", "org.VinNet.Toast/.ToastReceiver"])
-        .arg("--include-stopped-packages")
+    if let Ok(child) = Command::new("/system/bin/am")
+        .args([
+            "broadcast",
+            "-a",
+            "org.VinNet.Toast.WARM",
+            "-n",
+            "org.VinNet.Toast/.ToastReceiver",
+            "--include-stopped-packages",
+        ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    if let Ok(child) = warm.spawn() {
+        .stderr(Stdio::null())
+        .spawn()
+    {
         wait_bounded(child, Duration::from_millis(2000));
     }
     let elapsed = started.elapsed();
@@ -2101,36 +1995,34 @@ fn show_toast(store: &Store, text: &str, profile: &str) {
     if !OVERLAY_READY.load(Ordering::Relaxed) {
         store.log(
             "Error",
-            &format!(
-                "toast | {} not installed, skipped: {}",
-                OVERLAY_PACKAGE, text
-            ),
+            &format!("toast | {OVERLAY_PACKAGE} not installed, skipped: {text}"),
         );
         return;
     }
-    store.log("Info", &format!("toast | {}", text));
-    let mut command = Command::new("/system/bin/am");
-    command
-        .arg("broadcast")
-        .args(["-a", "org.VinNet.Toast.SHOW"])
-        .args(["-n", "org.VinNet.Toast/.ToastReceiver"])
-        .arg("--include-stopped-packages")
-        .args(["--es", "text"])
-        .arg(text)
-        .args(["--es", "profile"])
-        .arg(profile)
-        .args(["--ei", "ms"])
-        .arg(TOAST_MS)
+    store.log("Info", &format!("toast | {text}"));
+    match Command::new("/system/bin/am")
+        .args([
+            "broadcast",
+            "-a",
+            "org.VinNet.Toast.SHOW",
+            "-n",
+            "org.VinNet.Toast/.ToastReceiver",
+            "--include-stopped-packages",
+        ])
+        .args([
+            "--es", "text", text, "--es", "profile", profile, "--ei", "ms", TOAST_MS,
+        ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    match command.spawn() {
+        .stderr(Stdio::null())
+        .spawn()
+    {
         Ok(mut child) => {
             thread::spawn(move || {
                 let _ = child.wait();
             });
         }
-        Err(error) => store.log("Error", &format!("toast | am failed: {}", error)),
+        Err(error) => store.log("Error", &format!("toast | am failed: {error}")),
     }
 }
 
@@ -2187,12 +2079,16 @@ impl Engine {
             self.resolve();
         }
 
-        let mut logcat: Option<Child> = None;
-        let mut receiver: Option<Receiver<String>> = None;
+        let (mut logcat, mut receiver): (Option<Child>, Option<Receiver<String>>) = (None, None);
         let mut retry_at = Instant::now();
         let mut map_stamp = file_stamp(&self.store.path(PREF_FILE));
         let mut map_checked = Instant::now();
         let mut monitor = Monitor::new();
+
+        let base_wait = |checked: Instant, mon: &Monitor| {
+            let w = Duration::from_secs(5).saturating_sub(checked.elapsed());
+            mon.next_due().map_or(w, |due| w.min(due))
+        };
 
         loop {
             monitor.tick(&self.store);
@@ -2208,7 +2104,7 @@ impl Engine {
                             "Info",
                             &format!("profiles reloaded | {}", self.profiles.len()),
                         );
-                        if let Some(top) = top_package().filter(|package| usable_package(package)) {
+                        if let Some(top) = top_package().filter(|p| usable_package(p)) {
                             self.front = None;
                             self.foreground(top);
                         }
@@ -2225,11 +2121,7 @@ impl Engine {
                     let _ = child.wait();
                 }
                 receiver = None;
-                let mut wait = Duration::from_secs(5).saturating_sub(map_checked.elapsed());
-                if let Some(due) = monitor.next_due() {
-                    wait = wait.min(due);
-                }
-                thread::sleep(wait);
+                thread::sleep(base_wait(map_checked, &monitor));
                 continue;
             }
 
@@ -2261,22 +2153,15 @@ impl Engine {
             }
 
             if let Some(incoming) = &receiver {
-                let mut wait = Duration::from_secs(5).saturating_sub(map_checked.elapsed());
-                if let Some(due) = monitor.next_due() {
-                    wait = wait.min(due);
-                }
+                let mut wait = base_wait(map_checked, &monitor);
                 if self.screen_on {
                     if self.resolve_due {
-                        let until_resolve = self
-                            .resolve_at
-                            .map(|at| RESOLVE_GAP.saturating_sub(at.elapsed()))
-                            .unwrap_or(Duration::ZERO);
-                        wait = wait.min(until_resolve);
+                        wait = wait.min(self.resolve_at.map_or(Duration::ZERO, |at| {
+                            RESOLVE_GAP.saturating_sub(at.elapsed())
+                        }));
                     }
                     if let Some(pending) = &self.pending {
-                        let until_commit =
-                            pending.deadline.saturating_duration_since(Instant::now());
-                        wait = wait.min(until_commit);
+                        wait = wait.min(pending.deadline.saturating_duration_since(Instant::now()));
                     }
                 }
                 match incoming.recv_timeout(wait) {
@@ -2296,24 +2181,19 @@ impl Engine {
                     }
                 }
             } else {
-                let mut wait = Duration::from_secs(5).saturating_sub(map_checked.elapsed());
-                if let Some(due) = monitor.next_due() {
-                    wait = wait.min(due);
-                }
-                thread::sleep(wait.min(retry_at.saturating_duration_since(Instant::now())));
+                thread::sleep(
+                    base_wait(map_checked, &monitor)
+                        .min(retry_at.saturating_duration_since(Instant::now())),
+                );
             }
 
-            if self.screen_on && self.resolve_due {
-                let free = self
-                    .resolve_at
-                    .map(|at| at.elapsed() >= RESOLVE_GAP)
-                    .unwrap_or(true);
-                if free {
-                    self.resolve();
-                }
+            if self.screen_on
+                && self.resolve_due
+                && self.resolve_at.is_none_or(|at| at.elapsed() >= RESOLVE_GAP)
+            {
+                self.resolve();
             }
-
-            if let Some(deadline) = self.pending.as_ref().map(|pending| pending.deadline)
+            if let Some(deadline) = self.pending.as_ref().map(|p| p.deadline)
                 && Instant::now() >= deadline
                 && let Some(pending) = self.pending.take()
                 && self.screen_on
@@ -2325,41 +2205,28 @@ impl Engine {
 
     fn handle_event(&mut self, event: Event) {
         match event {
-            Event::Screen(true) => {
-                if !self.screen_on {
-                    self.screen_on = true;
-                    self.store.log("Info", "screen on, detection resumed");
-                    self.front = None;
-                    self.resolve();
-                }
+            Event::Screen(true) if !self.screen_on => {
+                self.screen_on = true;
+                self.store.log("Info", "screen on, detection resumed");
+                self.front = None;
+                self.resolve();
             }
-            Event::Screen(false) => {
-                if self.screen_on {
-                    self.screen_on = false;
-                    self.pending = None;
-                    self.store.log("Info", "screen off, detection paused");
-                    self.revert_guarded();
-                    self.front = None;
-                }
+            Event::Screen(false) if self.screen_on => {
+                self.screen_on = false;
+                self.pending = None;
+                self.store.log("Info", "screen off, detection paused");
+                self.revert_guarded();
+                self.front = None;
             }
-            Event::Foreground(package) => {
-                if !self.screen_on {
-                    return;
-                }
-                self.foreground(package);
-            }
-            Event::Resume => {
-                if !self.screen_on {
-                    return;
-                }
-                if let Some(at) = self.resolve_at
-                    && at.elapsed() < RESOLVE_GAP
-                {
+            Event::Foreground(package) if self.screen_on => self.foreground(package),
+            Event::Resume if self.screen_on => {
+                if self.resolve_at.is_some_and(|at| at.elapsed() < RESOLVE_GAP) {
                     self.resolve_due = true;
                     return;
                 }
                 self.resolve();
             }
+            _ => {}
         }
     }
 
@@ -2372,13 +2239,10 @@ impl Engine {
     }
 
     fn foreground(&mut self, package: String) {
-        if !self.screen_on {
-            return;
-        }
-        if !usable_package(&package) {
-            return;
-        }
-        if self.front.as_deref() == Some(package.as_str()) {
+        if !self.screen_on
+            || !usable_package(&package)
+            || self.front.as_deref() == Some(package.as_str())
+        {
             return;
         }
         self.front = Some(package.clone());
@@ -2391,7 +2255,7 @@ impl Engine {
             self.pending = None;
             return;
         }
-        if matches!(&self.pending, Some(pending) if pending.profile == desired) {
+        if matches!(&self.pending, Some(p) if p.profile == desired) {
             return;
         }
         self.warm(desired.is_some() || self.runtime.profile.is_some());
@@ -2403,26 +2267,25 @@ impl Engine {
     }
 
     fn commit(&mut self, pending: Pending) {
-        let (package, desired) = match top_package().filter(|package| usable_package(package)) {
-            Some(package) => {
-                let desired = self.profiles.get(&package).cloned();
-                (package, desired)
+        let (package, desired) = match top_package().filter(|p| usable_package(p)) {
+            Some(p) => {
+                let d = self.profiles.get(&p).cloned();
+                (p, d)
             }
             None => (pending.package, pending.profile),
         };
         self.front = Some(package.clone());
-        if desired == self.runtime.profile {
-            return;
+        if desired != self.runtime.profile {
+            self.assess(&package, true);
         }
-        self.assess(&package, true);
     }
 
     fn warm(&mut self, wanted: bool) {
-        if !wanted || overlay_probe_cooldown_active() {
-            return;
-        }
-        if let Some(at) = self.warm_at
-            && at.elapsed() < Duration::from_secs(1)
+        if !wanted
+            || overlay_probe_cooldown_active()
+            || self
+                .warm_at
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(1))
         {
             return;
         }
@@ -2432,10 +2295,7 @@ impl Engine {
     }
 
     fn assess(&mut self, package: &str, toast: bool) {
-        if !usable_package(package) {
-            return;
-        }
-        if self.profiles.is_empty() {
+        if !usable_package(package) || self.profiles.is_empty() {
             return;
         }
         let desired = self.profiles.get(package).cloned();
@@ -2446,11 +2306,8 @@ impl Engine {
                 self.runtime.package = Some(package.to_string());
                 save_runtime(&self.store, &self.runtime);
                 if toast {
-                    show_toast(
-                        &self.store,
-                        &toast_text(&self.store, current.as_deref().unwrap_or("")),
-                        current.as_deref().unwrap_or(""),
-                    );
+                    let cur = current.as_deref().unwrap_or("");
+                    show_toast(&self.store, &toast_text(&self.store, cur), cur);
                 }
             }
             return;
@@ -2468,37 +2325,32 @@ impl Engine {
                 None => {}
             }
         }
-        {
-            let _lock = self.store.lock();
-            let reverted = !self.runtime.applied.is_empty();
-            if reverted {
-                self.revert_locked();
+        let _lock = self.store.lock();
+        let reverted = !self.runtime.applied.is_empty();
+        if reverted {
+            self.revert_locked();
+        }
+        match desired {
+            Some(ref profile) => {
+                let applied = self.apply_class(profile);
+                self.runtime.profile = Some(profile.clone());
+                self.runtime.package = Some(package.to_string());
+                save_runtime(&self.store, &self.runtime);
+                self.store.log(
+                    "Info",
+                    &format!("profile {profile} applied for {package} | {applied} tweaks"),
+                );
             }
-            match desired {
-                Some(ref profile) => {
-                    let applied = self.apply_class(profile);
-                    self.runtime.profile = Some(profile.clone());
-                    self.runtime.package = Some(package.to_string());
+            None => {
+                let cleared = self.runtime.profile.is_some() || self.runtime.package.is_some();
+                self.runtime.profile = None;
+                self.runtime.package = None;
+                if !reverted && cleared {
                     save_runtime(&self.store, &self.runtime);
-                    self.store.log(
-                        "Info",
-                        &format!(
-                            "profile {} applied for {} | {} tweaks",
-                            profile, package, applied
-                        ),
-                    );
                 }
-                None => {
-                    let cleared = self.runtime.profile.is_some() || self.runtime.package.is_some();
-                    self.runtime.profile = None;
-                    self.runtime.package = None;
-                    if !reverted && cleared {
-                        save_runtime(&self.store, &self.runtime);
-                    }
-                    if had_profile {
-                        self.store
-                            .log("Info", &format!("profile cleared for {}", package));
-                    }
+                if had_profile {
+                    self.store
+                        .log("Info", &format!("profile cleared for {package}"));
                 }
             }
         }
@@ -2513,35 +2365,31 @@ impl Engine {
             if tweak.class.as_str() != profile {
                 continue;
             }
-            let value = match self.store.pref(tweak.id) {
-                Some(value) => value,
-                None => continue,
+            let Some(value) = self.store.pref(tweak.id) else {
+                continue;
             };
             if !value_allowed(tweak.id, &value) {
                 self.store.log(
                     "Error",
-                    &format!("{} | invalid preference {}", tweak.id, value),
+                    &format!("{} | invalid preference {value}", tweak.id),
                 );
                 continue;
             }
-            let prior = match capture_prior(tweak.id) {
-                Some(prior) => prior,
-                None => {
-                    self.store.log(
-                        "Error",
-                        &format!("{} | current state unreadable, skipped", tweak.id),
-                    );
-                    continue;
-                }
+            let Some(prior) = capture_prior(tweak.id) else {
+                self.store.log(
+                    "Error",
+                    &format!("{} | current state unreadable, skipped", tweak.id),
+                );
+                continue;
             };
             if !has_baseline_id(&baseline_text, tweak.id) {
-                if baseline_file.is_none() {
-                    baseline_file = OpenOptions::new()
+                baseline_file = baseline_file.or_else(|| {
+                    OpenOptions::new()
                         .create(true)
                         .append(true)
                         .open(&baseline_file_path)
-                        .ok();
-                }
+                        .ok()
+                });
                 if let Some(file) = baseline_file.as_mut() {
                     let _ = writeln!(file, "{}|{}", tweak.id, prior.encode());
                 }
@@ -2549,34 +2397,26 @@ impl Engine {
             }
             self.runtime.applied.push(Applied {
                 id: tweak.id.to_string(),
-                prior: prior.clone(),
+                prior,
             });
             save_runtime_mode(&self.store, &self.runtime, false);
-
             match apply_tweak(&self.store, tweak.id, &value, "all") {
-                Ok(()) => {
-                    if verify_tweak(tweak.id, &value) {
-                        applied += 1;
-                        self.store
-                            .log("Info", &format!("{} | {} applied", tweak.id, value));
-                    } else {
-                        self.store.log(
-                            "Error",
-                            &format!(
-                                "{} | {} not verified (live {:?})",
-                                tweak.id,
-                                value,
-                                live_state(tweak.id)
-                            ),
-                        );
-                    }
+                Ok(()) if verify_tweak(tweak.id, &value) => {
+                    applied += 1;
+                    self.store
+                        .log("Info", &format!("{} | {value} applied", tweak.id));
                 }
-                Err(error) => {
-                    self.store.log(
-                        "Error",
-                        &format!("{} | {} failed: {}", tweak.id, value, error),
-                    );
-                }
+                Ok(()) => self.store.log(
+                    "Error",
+                    &format!(
+                        "{} | {value} not verified (live {:?})",
+                        tweak.id,
+                        live_state(tweak.id)
+                    ),
+                ),
+                Err(error) => self
+                    .store
+                    .log("Error", &format!("{} | {value} failed: {error}", tweak.id)),
             }
         }
         applied
@@ -2600,10 +2440,9 @@ impl Engine {
                             .log("Error", &format!("{} | restore not verified", entry.id));
                     }
                 }
-                Err(error) => self.store.log(
-                    "Error",
-                    &format!("{} | restore failed: {}", entry.id, error),
-                ),
+                Err(error) => self
+                    .store
+                    .log("Error", &format!("{} | restore failed: {error}", entry.id)),
             }
         }
         self.runtime.profile = None;
@@ -2615,8 +2454,7 @@ impl Engine {
 fn epoch() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|value| value.as_secs())
-        .unwrap_or(0)
+        .map_or(0, |v| v.as_secs())
 }
 
 static ZONE_OFFSET: OnceLock<i64> = OnceLock::new();
@@ -2630,27 +2468,21 @@ fn zone_offset() -> i64 {
             .ok()
             .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
             .unwrap_or_default();
-        let bytes = text.as_bytes();
-        if bytes.len() != 5 {
+        if text.len() != 5 {
             return 0;
         }
-        let sign = if bytes[0] == b'-' { -1 } else { 1 };
-        let hours: i64 = text[1..3].parse().unwrap_or(0);
-        let minutes: i64 = text[3..5].parse().unwrap_or(0);
-        sign * (hours * 3600 + minutes * 60)
+        let sign = if text.as_bytes()[0] == b'-' { -1 } else { 1 };
+        sign * (text[1..3].parse::<i64>().unwrap_or(0) * 3600
+            + text[3..5].parse::<i64>().unwrap_or(0) * 60)
     })
 }
 
 fn stamp_text() -> String {
     let now = epoch() as i64 + zone_offset();
-    let days = now.div_euclid(86400);
+    let (year, month, day) = civil_from_days(now.div_euclid(86400));
     let secs = now.rem_euclid(86400);
-    let (year, month, day) = civil_from_days(days);
     format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-        year,
-        month,
-        day,
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}",
         secs / 3600,
         (secs % 3600) / 60,
         secs % 60
@@ -2675,21 +2507,23 @@ fn pid_path(store: &Store) -> PathBuf {
 }
 
 fn daemon_pid(store: &Store) -> Option<u32> {
-    let text = fs::read_to_string(pid_path(store)).ok()?;
-    let pid: u32 = text.trim().parse().ok()?;
+    let pid: u32 = fs::read_to_string(pid_path(store))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
     if pid == 0 {
         return None;
     }
-    let proc_dir = PathBuf::from(format!("/proc/{}", pid));
+    let proc_dir = PathBuf::from(format!("/proc/{pid}"));
     if !proc_dir.exists() {
         return None;
     }
-    if let Ok(cmdline) = fs::read(proc_dir.join("cmdline")) {
-        return String::from_utf8_lossy(&cmdline)
+    fs::read(proc_dir.join("cmdline")).map_or(Some(pid), |cmd| {
+        String::from_utf8_lossy(&cmd)
             .contains("VinNet")
-            .then_some(pid);
-    }
-    Some(pid)
+            .then_some(pid)
+    })
 }
 
 fn write_pid(store: &Store) {
@@ -2701,11 +2535,10 @@ fn write_pid(store: &Store) {
 
 fn wait_boot() {
     for _ in 0..120 {
-        if let Some(output) = run_command("getprop", &["sys.boot_completed"]) {
-            if stdout_trim(&output) == "1" {
-                return;
-            }
-        } else {
+        let Some(output) = run_command("getprop", &["sys.boot_completed"]) else {
+            return;
+        };
+        if stdout_trim(&output) == "1" {
             return;
         }
         thread::sleep(Duration::from_secs(1));
@@ -2719,28 +2552,26 @@ fn start_daemon(store: &Store) -> bool {
     }
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
-        Err(error) => {
-            println!("FAIL:{}", error);
+        Err(e) => {
+            println!("FAIL:{e}");
             return false;
         }
     };
-    let log_path = store.path(LOG_FILE);
     let file = OpenOptions::new()
         .create(true)
         .append(true)
-        .open(&log_path)
+        .open(store.path(LOG_FILE))
         .ok();
-    let stderr = file.as_ref().and_then(|handle| handle.try_clone().ok());
+    let stderr = file.as_ref().and_then(|h| h.try_clone().ok());
     let mut command = Command::new(&exe);
     command
         .arg("run")
         .stdin(Stdio::null())
-        .stdout(file.map(Stdio::from).unwrap_or_else(Stdio::null))
-        .stderr(stderr.map(Stdio::from).unwrap_or_else(Stdio::null));
+        .stdout(file.map_or_else(Stdio::null, Stdio::from))
+        .stderr(stderr.map_or_else(Stdio::null, Stdio::from));
     #[cfg(unix)]
     command.process_group(0);
-    let spawned = command.spawn().is_ok();
-    if !spawned {
+    if command.spawn().is_err() {
         println!("FAIL:spawn");
         return false;
     }
@@ -2756,21 +2587,18 @@ fn start_daemon(store: &Store) -> bool {
 }
 
 fn run_daemon(store: Store) {
-    let _instance = match store.instance_lock() {
-        Some(lock) => lock,
-        None => {
-            println!("ALREADY_RUNNING");
-            return;
-        }
+    let Some(_instance) = store.instance_lock() else {
+        println!("ALREADY_RUNNING");
+        return;
     };
     write_pid(&store);
     wait_boot();
     loop {
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut engine = Engine::new(store.clone());
-            engine.run();
-        }));
-        if outcome.is_ok() {
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            Engine::new(store.clone()).run()
+        }))
+        .is_ok()
+        {
             return;
         }
         store.log("Error", "daemon restarted after a panic");
@@ -2780,7 +2608,7 @@ fn run_daemon(store: Store) {
 
 fn cmd_status(store: &Store) {
     match daemon_pid(store) {
-        Some(pid) => println!("{}", pid),
+        Some(pid) => println!("{pid}"),
         None => {
             let _ = fs::remove_file(pid_path(store));
             println!("STOPPED");
@@ -2791,29 +2619,30 @@ fn cmd_status(store: &Store) {
 fn cmd_profile(store: &Store, args: &[String]) {
     match args.first().map(String::as_str) {
         Some("get") => {
-            let profiles = store.profiles();
-            let mut entries: Vec<_> = profiles.into_iter().collect();
+            let mut entries: Vec<_> = store.profiles().into_iter().collect();
             entries.sort();
             for (package, profile) in entries {
-                println!("{}={}", package, profile);
+                println!("{package}={profile}");
             }
         }
         Some("set") if args.len() >= 3 => {
-            let package = args[1].trim();
-            let profile = args[2].trim();
+            let (package, profile) = (args[1].trim(), args[2].trim());
             if !valid_package(package) {
                 println!("FAIL:invalid package");
                 return;
             }
-            if profile != "Gaming" && profile != "Multitasking" && profile != "None" {
+            if !matches!(profile, "Gaming" | "Multitasking" | "None") {
                 println!("FAIL:invalid profile");
                 return;
             }
-            if store.set_profile(package, profile) {
-                println!("OK");
-            } else {
-                println!("FAIL:save");
-            }
+            println!(
+                "{}",
+                if store.set_profile(package, profile) {
+                    "OK"
+                } else {
+                    "FAIL:save"
+                }
+            );
         }
         Some("clear") if args.len() >= 2 => {
             let package = args[1].trim();
@@ -2843,27 +2672,22 @@ fn test_tweak(store: &Store, id: &str, value: &str) -> String {
     if !value_allowed(id, value) {
         return "FAIL:invalid value".to_string();
     }
-    let _lock = match store.lock() {
-        Some(lock) => lock,
-        None => return "FAIL:lock".to_string(),
+    let Some(_lock) = store.lock() else {
+        return "FAIL:lock".to_string();
     };
-
-    let prior = match capture_prior(id) {
-        Some(prior) => prior,
-        None => return "FAIL:current state unreadable".to_string(),
+    let Some(prior) = capture_prior(id) else {
+        return "FAIL:current state unreadable".to_string();
     };
     record_baseline(store, id, &prior);
-
     if let Err(error) = apply_tweak(store, id, value, "all") {
         let _ = restore_prior(store, id, &prior);
-        return format!("FAIL:{}", error);
+        return format!("FAIL:{error}");
     }
     thread::sleep(Duration::from_millis(300));
-
     if !verify_tweak(id, value) {
         let live = live_state(id).unwrap_or_else(|| "unreadable".to_string());
         let _ = restore_prior(store, id, &prior);
-        return format!("FAIL:system reports {} instead of {}", live, value);
+        return format!("FAIL:system reports {live} instead of {value}");
     }
     if !store.set_pref_locked(id, value) {
         let _ = restore_prior(store, id, &prior);
@@ -2874,9 +2698,7 @@ fn test_tweak(store: &Store, id: &str, value: &str) -> String {
 
 fn cmd_pref(store: &Store, args: &[String]) {
     match args.first().map(String::as_str) {
-        Some("get") if args.len() >= 2 => {
-            println!("{}", store.pref(&args[1]).unwrap_or_default());
-        }
+        Some("get") if args.len() >= 2 => println!("{}", store.pref(&args[1]).unwrap_or_default()),
         Some("set") if args.len() >= 3 => {
             if !value_allowed(&args[1], &args[2]) {
                 println!("FAIL:invalid value");
@@ -2891,24 +2713,20 @@ fn cmd_pref(store: &Store, args: &[String]) {
                 }
             );
         }
-        Some("clear") if args.len() >= 2 => {
-            println!(
-                "{}",
-                if store.clear_pref(&args[1]) {
-                    "OK"
-                } else {
-                    "FAIL:save"
-                }
-            );
-        }
+        Some("clear") if args.len() >= 2 => println!(
+            "{}",
+            if store.clear_pref(&args[1]) {
+                "OK"
+            } else {
+                "FAIL:save"
+            }
+        ),
         Some("test") if args.len() >= 3 => {
-            let id = args[1].clone();
-            let value = args[2].clone();
-            if find_tweak(&id).is_none() || !value_allowed(&id, &value) {
+            if find_tweak(&args[1]).is_none() || !value_allowed(&args[1], &args[2]) {
                 println!("FAIL:invalid request");
                 return;
             }
-            println!("{}", test_tweak(store, &id, &value));
+            println!("{}", test_tweak(store, &args[1], &args[2]));
         }
         _ => println!("usage: pref get <id> | set <id> <value> | clear <id> | test <id> <value>"),
     }
@@ -2922,47 +2740,43 @@ fn cmd_bootstrap(store: &Store) {
     let mut profiles: Vec<_> = store.profiles().into_iter().collect();
     profiles.sort();
     for (package, profile) in profiles {
-        println!("PROFILE:{}={}", package, safe_boot_value(&profile));
+        println!("PROFILE:{package}={}", safe_boot_value(&profile));
     }
 
     let map = store.read_map(PREF_FILE);
-    let mut preferences: Vec<(String, String)> = Vec::new();
-    for (key, value) in &map {
-        if let Some(id) = key.strip_prefix("Pref:") {
-            preferences.push((id.to_string(), value.clone()));
-        }
-    }
+    let mut preferences: Vec<(String, String)> = map
+        .iter()
+        .filter_map(|(k, v)| {
+            k.strip_prefix("Pref:")
+                .map(|id| (id.to_string(), v.clone()))
+        })
+        .collect();
     for tweak in TWEAKS {
-        if preferences.iter().any(|(id, _)| id == tweak.id) {
-            continue;
-        }
-        if let Some(value) = map.get(tweak.id) {
+        if !preferences.iter().any(|(id, _)| id == tweak.id)
+            && let Some(value) = map.get(tweak.id)
+        {
             preferences.push((tweak.id.to_string(), value.clone()));
         }
     }
     preferences.sort();
     for (id, value) in preferences {
-        println!("PREF:{}={}", id, safe_boot_value(&value));
+        println!("PREF:{id}={}", safe_boot_value(&value));
     }
 }
 
 fn cmd_tweaks() {
-    for tweak in TWEAKS {
-        println!("{}={}", tweak.id, tweak.class.as_str());
+    for t in TWEAKS {
+        println!("{}={}", t.id, t.class.as_str());
     }
 }
 
 fn cmd_log(store: &Store, args: &[String]) {
-    let count: usize = args
-        .first()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(60);
+    let count = args.first().and_then(|v| v.parse().ok()).unwrap_or(60usize);
     match fs::read_to_string(store.path(LOG_FILE)) {
         Ok(text) => {
             let lines: Vec<&str> = text.lines().collect();
-            let start = lines.len().saturating_sub(count);
-            for line in &lines[start..] {
-                println!("{}", line);
+            for line in &lines[lines.len().saturating_sub(count)..] {
+                println!("{line}");
             }
         }
         Err(_) => println!("EMPTY"),
@@ -2972,8 +2786,7 @@ fn cmd_log(store: &Store, args: &[String]) {
 fn cmd_stop(store: &Store) {
     if let Some(pid) = daemon_pid(store) {
         let _ = Command::new("kill")
-            .arg("-TERM")
-            .arg(pid.to_string())
+            .args(["-TERM", &pid.to_string()])
             .status();
         for _ in 0..30 {
             thread::sleep(Duration::from_millis(100));
@@ -2985,20 +2798,17 @@ fn cmd_stop(store: &Store) {
     }
     let runtime = load_runtime(store);
     if !runtime.applied.is_empty() {
-        let lock = store.lock();
+        let _lock = store.lock();
         let mut engine = Engine::new(store.clone());
         engine.runtime = runtime;
         engine.revert_locked();
-        drop(lock);
     }
     println!("OK");
 }
 
 fn cmd_revert(store: &Store) {
-    let lock = store.lock();
-    let mut engine = Engine::new(store.clone());
-    engine.revert_locked();
-    drop(lock);
+    let _lock = store.lock();
+    Engine::new(store.clone()).revert_locked();
     println!("OK");
 }
 
@@ -3008,27 +2818,15 @@ fn cmd_state(store: &Store) {
     println!("package={}", runtime.package.unwrap_or_default());
     println!("profile={}", runtime.profile.unwrap_or_default());
     println!("applied={}", runtime.applied.len());
-    for applied in &runtime.applied {
-        println!("  {} | {:?}", applied.id, applied.prior);
+    for a in &runtime.applied {
+        println!("  {} | {:?}", a.id, a.prior);
     }
     println!("profiles={}", store.profiles().len());
 }
 
-const BOOT_LIVE_IDS: &[&str] = &[
-    "IP Reach Disconnect",
-    "Wi-Fi Force Low Latency Mode",
-    "Network Avoid Bad Wi-Fi & Mobile Data Always ON",
-    "BLE Scan Always Enabled",
-    "Wi-Fi Scan Throttle",
-    "NetDev Max Backlog",
-    "NetDev Budget + Budget Usecs",
-    "TCP Slow Start After Idle",
-];
-
 fn plain_pref(store: &Store, key: &str) -> String {
-    store.with_prefs(|cache| cache.map.get(key).cloned().unwrap_or_default())
+    store.with_prefs(|c| c.map.get(key).cloned().unwrap_or_default())
 }
-
 fn plain_pref_or(store: &Store, key: &str, fallback: &str) -> String {
     let value = plain_pref(store, key);
     if value.is_empty() {
@@ -3041,7 +2839,7 @@ fn plain_pref_or(store: &Store, key: &str, fallback: &str) -> String {
 fn save_pref_key(store: &Store, key: &str, value: &str) -> bool {
     store.update_map(PREF_FILE, |map| {
         if key == "Pref:QDISC" {
-            map.retain(|name, _| !(name.starts_with("Pref:QDISC:") || name.starts_with("QDISC:")));
+            map.retain(|n, _| !(n.starts_with("Pref:QDISC:") || n.starts_with("QDISC:")));
         }
         map.insert(key.to_string(), value.to_string());
     })
@@ -3051,11 +2849,11 @@ fn raw_live(id: &str) -> Option<String> {
     match find_tweak(id)?.kind {
         Kind::IpReach => {
             let output = run_command("cmd", &["wifi", "get-ipreach-disconnect"])?;
-            if !output.status.success() {
-                return None;
-            }
-            let text = stdout_trim(&output);
-            if text.is_empty() { None } else { Some(text) }
+            output
+                .status
+                .success()
+                .then(|| stdout_trim(&output))
+                .filter(|s| !s.is_empty())
         }
         Kind::LowLatency => {
             let output = run_command("dumpsys", &["wifi"])?;
@@ -3066,25 +2864,21 @@ fn raw_live(id: &str) -> Option<String> {
         }
         Kind::Switch(backend, entries) => {
             let raw = read_switch_raw(backend, entries)?;
-            let map: HashMap<&str, &str> = raw
-                .split(';')
-                .filter_map(|part| part.split_once('='))
-                .collect();
+            let map: HashMap<&str, &str> =
+                raw.split(';').filter_map(|p| p.split_once('=')).collect();
             if entries.len() == 1 {
-                return map.get(entries[0].0).map(|value| value.to_string());
+                return map.get(entries[0].0).map(|v| (*v).to_string());
             }
             let all_on = entries
                 .iter()
-                .all(|(key, on, _)| map.get(key).copied() == Some(*on));
+                .all(|(k, on, _)| map.get(k).copied() == Some(*on));
             Some(if all_on { entries[0].1 } else { entries[0].2 }.to_string())
         }
-        Kind::SysctlValue(keys) => {
-            let mut parts = Vec::with_capacity(keys.len());
-            for key in keys {
-                parts.push(sysctl_read(key)?);
-            }
-            Some(parts.join("+"))
-        }
+        Kind::SysctlValue(keys) => keys
+            .iter()
+            .map(|k| sysctl_read(k))
+            .collect::<Option<Vec<_>>>()
+            .map(|p| p.join("+")),
         Kind::Qdisc => None,
     }
 }
@@ -3095,15 +2889,15 @@ fn cmd_check(store: &Store, id: &str) {
         if list.is_empty() {
             println!("- -");
         } else {
-            for (iface, disc) in list {
-                println!("{} {}", iface, disc);
+            for (i, d) in list {
+                println!("{i} {d}");
             }
         }
         return;
     }
     if let Some(value) = raw_live(id) {
-        store.log("Debug", &format!("check | {} | live {}", id, value));
-        println!("{}", value);
+        store.log("Debug", &format!("check | {id} | live {value}"));
+        println!("{value}");
     }
 }
 
@@ -3124,31 +2918,30 @@ fn cmd_probe_qdisc() {
         "sfb",
     ] {
         if tc_replace(&["replace", "dev", "lo", "root", key]) {
-            println!("{}", key);
+            println!("{key}");
         }
     }
     let _ = tc(&["del", "dev", "lo", "root"]);
 }
 
 fn cmd_uplink(store: &Store, args: &[String]) {
-    let Some(value) = args.first() else {
+    let Some(value) = args
+        .first()
+        .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+    else {
         std::process::exit(1);
     };
-    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-        std::process::exit(1);
-    }
     if !save_pref_key(store, "UpMbit", value) {
         std::process::exit(1);
     }
     store.log(
         "Info",
-        &format!("uplink | {} Mbps saved for cake bandwidth", value),
+        &format!("uplink | {value} Mbps saved for cake bandwidth"),
     );
 }
 
 fn cmd_setting(store: &Store, name: &str, args: &[String]) {
-    let value = args.first().map(String::as_str);
-    match (name, value) {
+    match (name, args.first().map(String::as_str)) {
         ("log_level", None) => println!("{}", plain_pref_or(store, "LogLevel", "Error")),
         ("log_level", Some("Off")) => {
             if save_pref_key(store, "LogLevel", "Off") {
@@ -3167,7 +2960,7 @@ fn cmd_setting(store: &Store, name: &str, args: &[String]) {
                 level_rank(level),
                 true,
             );
-            store.log("Info", &format!("settings | log level {}", level));
+            store.log("Info", &format!("settings | log level {level}"));
         }
         ("log_buffer", None) => println!("{}", plain_pref_or(store, "LogBuffer", "32k")),
         ("log_buffer", Some(size @ ("2k" | "8k" | "32k" | "128k" | "512k"))) => {
@@ -3186,19 +2979,22 @@ fn cmd_setting(store: &Store, name: &str, args: &[String]) {
             println!(
                 "{}",
                 if value == "Indonesia" {
-                    "Indonesian".to_string()
+                    "Indonesian"
                 } else {
-                    value
+                    &value
                 }
             );
         }
-        ("language", Some(language @ ("English" | "Indonesian" | "Indonesia"))) => {
-            let stored = if language == "Indonesia" {
-                "Indonesian"
-            } else {
-                language
-            };
-            if !save_pref_key(store, "Language", stored) {
+        ("language", Some(lang @ ("English" | "Indonesian" | "Indonesia"))) => {
+            if !save_pref_key(
+                store,
+                "Language",
+                if lang == "Indonesia" {
+                    "Indonesian"
+                } else {
+                    lang
+                },
+            ) {
                 std::process::exit(1);
             }
         }
@@ -3229,8 +3025,7 @@ fn cmd_export_log(store: &Store) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .map(|status| status.success())
-        .unwrap_or(false);
+        .is_ok_and(|s| s.success());
     if !sent {
         std::process::exit(1);
     }
@@ -3242,7 +3037,7 @@ fn cmd_log_append(store: &Store, args: &[String]) {
             .split_once(' ')
             .unwrap_or((line.as_str(), line.as_str()));
         let (tag, message) = rest.split_once(": ").unwrap_or((rest, rest));
-        store.log(level, &format!("{}: {}", tag, message));
+        store.log(level, &format!("{tag}: {message}"));
     }
 }
 
@@ -3251,7 +3046,7 @@ fn cmd_save(store: &Store, args: &[String]) {
         println!("FAIL:invalid request");
         std::process::exit(1);
     };
-    let target = args.get(2).map(String::as_str).unwrap_or("all");
+    let target = args.get(2).map_or("all", String::as_str);
     if id == "QDISC" {
         if qdisc_spec(store, value, "").is_none() {
             println!("FAIL:unsupported value");
@@ -3260,7 +3055,7 @@ fn cmd_save(store: &Store, args: &[String]) {
         let key = if target == "all" {
             "Pref:QDISC".to_string()
         } else {
-            format!("Pref:QDISC:{}", target)
+            format!("Pref:QDISC:{target}")
         };
         if !save_pref_key(store, &key, value) {
             println!("FAIL:save");
@@ -3271,26 +3066,19 @@ fn cmd_save(store: &Store, args: &[String]) {
         std::process::exit(1);
     }
     let active = load_runtime(store).profile.unwrap_or_default();
-    let class = find_tweak(id)
-        .map(|tweak| tweak.class.as_str())
-        .unwrap_or("");
+    let class = find_tweak(id).map_or("", |t| t.class.as_str());
     if !active.is_empty() && active == class {
         if let Err(error) = apply_tweak(store, id, value, target) {
             store.log(
                 "Error",
-                &format!(
-                    "{} | {} saved, immediate apply failed: {}",
-                    id, value, error
-                ),
+                &format!("{id} | {value} saved, immediate apply failed: {error}"),
             );
         }
     } else {
         store.log(
             "Debug",
             &format!(
-                "{} | {} saved, {} inactive",
-                id,
-                value,
+                "{id} | {value} saved, {} inactive",
                 if class.is_empty() {
                     "no profile"
                 } else {
@@ -3307,7 +3095,7 @@ fn cmd_apply(store: &Store, args: &[String]) {
         println!("FAIL:invalid request");
         std::process::exit(1);
     };
-    let target = args.get(2).map(String::as_str).unwrap_or("all");
+    let target = args.get(2).map_or("all", String::as_str);
     if find_tweak(id).is_none() || !value_allowed(id, value) {
         println!("FAIL:invalid request");
         std::process::exit(1);
@@ -3316,52 +3104,50 @@ fn cmd_apply(store: &Store, args: &[String]) {
         if target == "all" {
             "Pref:QDISC".to_string()
         } else {
-            format!("Pref:QDISC:{}", target)
+            format!("Pref:QDISC:{target}")
         }
     } else {
-        format!("Pref:{}", id)
+        format!("Pref:{id}")
     };
     if !save_pref_key(store, &key, value) {
         println!("FAIL:save");
         std::process::exit(1);
     }
     if let Err(error) = apply_tweak(store, id, value, target) {
-        store.log("Error", &format!("{} | {} failed: {}", id, value, error));
-        println!("FAIL:{}", error);
+        store.log("Error", &format!("{id} | {value} failed: {error}"));
+        println!("FAIL:{error}");
         std::process::exit(1);
     }
     let verified = matches!(
-        find_tweak(id).map(|tweak| tweak.kind),
-        Some(Kind::Qdisc) | Some(Kind::LowLatency)
+        find_tweak(id).map(|t| t.kind),
+        Some(Kind::Qdisc | Kind::LowLatency)
     ) || verify_tweak(id, value);
     if !verified {
         let live = live_state(id).unwrap_or_else(|| "unreadable".to_string());
         store.log(
             "Error",
-            &format!("{} | {} not verified (live {})", id, value, live),
+            &format!("{id} | {value} not verified (live {live})"),
         );
-        println!("FAIL:system reports {} instead of {}", live, value);
+        println!("FAIL:system reports {live} instead of {value}");
         std::process::exit(1);
     }
-    store.log("Info", &format!("{} | {} applied", id, value));
+    store.log("Info", &format!("{id} | {value} applied"));
     println!("OK");
 }
 
 fn cmd_boot_state(store: &Store) {
-    let mut status = match daemon_pid(store) {
-        Some(pid) => pid.to_string(),
-        None => {
-            start_daemon(store);
-            match daemon_pid(store) {
-                Some(pid) => pid.to_string(),
-                None => "STOPPED".to_string(),
-            }
+    let status = daemon_pid(store).map(|p| p.to_string()).unwrap_or_else(|| {
+        start_daemon(store);
+        daemon_pid(store).map_or_else(|| "STOPPED".to_string(), |p| p.to_string())
+    });
+    println!(
+        "STATUS:{}",
+        if status.is_empty() {
+            "STOPPED"
+        } else {
+            &status
         }
-    };
-    if status.is_empty() {
-        status = "STOPPED".to_string();
-    }
-    println!("STATUS:{}", status);
+    );
     let runtime = load_runtime(store);
     println!("STATE:package={}", runtime.package.unwrap_or_default());
     println!("STATE:profile={}", runtime.profile.unwrap_or_default());
@@ -3378,35 +3164,30 @@ fn cmd_boot_state(store: &Store) {
     );
     cmd_bootstrap(store);
     for (iface, disc) in qdisc_list() {
-        println!("QDISC:{} {}", iface, disc);
+        println!("QDISC:{iface} {disc}");
     }
     for id in BOOT_LIVE_IDS {
         if let Some(value) = raw_live(id) {
-            println!("LIVE:{}={}", id, value.lines().next().unwrap_or(""));
+            println!("LIVE:{id}={}", value.lines().next().unwrap_or(""));
         }
     }
 }
 
 fn which(program: &str) -> Option<PathBuf> {
-    let mut dirs: Vec<PathBuf> = std::env::var("PATH")
+    std::env::var("PATH")
         .unwrap_or_default()
         .split(':')
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .collect();
-    for extra in [
-        "/sbin",
-        "/system/bin",
-        "/system/xbin",
-        "/vendor/bin",
-        "/product/bin",
-        "/system_ext/bin",
-    ] {
-        dirs.push(PathBuf::from(extra));
-    }
-    dirs.into_iter()
-        .map(|dir| dir.join(program))
-        .find(|path| path.is_file())
+        .filter(|d| !d.is_empty())
+        .chain([
+            "/sbin",
+            "/system/bin",
+            "/system/xbin",
+            "/vendor/bin",
+            "/product/bin",
+            "/system_ext/bin",
+        ])
+        .map(|d| Path::new(d).join(program))
+        .find(|p| p.is_file())
 }
 
 fn module_dir() -> Option<PathBuf> {
@@ -3417,10 +3198,9 @@ fn module_dir() -> Option<PathBuf> {
         .parent()
         .map(Path::to_path_buf)
 }
-
 fn getprop(key: &str) -> String {
     run_command("getprop", &[key])
-        .map(|output| stdout_trim(&output))
+        .map(|o| stdout_trim(&o))
         .unwrap_or_default()
 }
 
@@ -3433,40 +3213,36 @@ fn diagnose(store: &Store) {
     } else {
         "Unsupported"
     };
-    store.log(
-        "Info",
-        &format!("diagnose | ABI={} Architecture={}", abi, arch),
-    );
+    store.log("Info", &format!("diagnose | ABI={abi} Architecture={arch}"));
     let kernel = run_command("uname", &["-r"])
-        .map(|output| stdout_trim(&output))
+        .map(|o| stdout_trim(&o))
         .unwrap_or_default();
     store.log(
         "Info",
         &format!(
-            "diagnose | device={} {} android={} kernel={}",
+            "diagnose | device={} {} android={} kernel={kernel}",
             getprop("ro.product.brand"),
             getprop("ro.product.model"),
-            getprop("ro.build.version.release"),
-            kernel
+            getprop("ro.build.version.release")
         ),
     );
     let version = module_dir()
-        .map(|dir| dir.join("module.prop"))
-        .and_then(|path| fs::read_to_string(path).ok())
-        .and_then(|text| {
-            text.lines()
-                .find_map(|line| line.strip_prefix("version="))
+        .map(|d| d.join("module.prop"))
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|t| {
+            t.lines()
+                .find_map(|l| l.strip_prefix("version="))
                 .map(str::to_string)
         })
         .unwrap_or_default();
-    store.log("Info", &format!("diagnose | module={}", version));
+    store.log("Info", &format!("diagnose | module={version}"));
     for binary in ["ping", "awk", "tc", "resetprop"] {
         match which(binary) {
             Some(path) => store.log(
                 "Debug",
-                &format!("diagnose | {} found at {}", binary, path.display()),
+                &format!("diagnose | {binary} found at {}", path.display()),
             ),
-            None => store.log("Error", &format!("diagnose | {} MISSING", binary)),
+            None => store.log("Error", &format!("diagnose | {binary} MISSING")),
         }
     }
     let probe = store.dir.join(".WriteProbe");
@@ -3486,15 +3262,10 @@ fn diagnose(store: &Store) {
 
 fn write_data_head(store: &Store) {
     let meta = module_dir()
-        .map(|dir| dir.join("module.prop"))
-        .and_then(|path| fs::read_to_string(path).ok())
+        .map(|d| d.join("module.prop"))
+        .and_then(|p| fs::read_to_string(p).ok())
         .unwrap_or_default();
-    let field = |key: &str| -> String {
-        meta.lines()
-            .find_map(|line| line.strip_prefix(key))
-            .unwrap_or("")
-            .to_string()
-    };
+    let field = |key: &str| meta.lines().find_map(|l| l.strip_prefix(key)).unwrap_or("");
     let root = if which("ksud").is_some() {
         "KernelSU"
     } else if which("apd").is_some() {
@@ -3505,7 +3276,7 @@ fn write_data_head(store: &Store) {
         "Unknown"
     };
     let kernel = run_command("uname", &["-r"])
-        .map(|output| stdout_trim(&output))
+        .map(|o| stdout_trim(&o))
         .unwrap_or_default();
     let mut json = String::with_capacity(512);
     json.push('{');
@@ -3515,24 +3286,30 @@ fn write_data_head(store: &Store) {
             json.push(',');
         }
         first = false;
-        json.push('"');
-        json.push_str(key);
-        json.push_str("\":\"");
+        let _ = write!(json, "\"{key}\":\"");
         push_json_escaped(json, value);
         json.push('"');
     };
-    push(&mut json, "ID", &field("id="));
-    push(&mut json, "Name", &field("name="));
-    push(&mut json, "Version", &field("version="));
-    push(&mut json, "VersionCode", &field("versionCode="));
-    push(&mut json, "Author", &field("author="));
-    push(&mut json, "Description", &field("description="));
-    push(&mut json, "Brand", &getprop("ro.product.brand"));
-    push(&mut json, "Model", &getprop("ro.product.model"));
-    push(&mut json, "Android", &getprop("ro.build.version.release"));
-    push(&mut json, "Kernel", &kernel);
-    push(&mut json, "Architecture", &getprop("ro.product.cpu.abi"));
-    push(&mut json, "Root", root);
+    for (k, v) in [
+        ("ID", field("id=")),
+        ("Name", field("name=")),
+        ("Version", field("version=")),
+        ("VersionCode", field("versionCode=")),
+        ("Author", field("author=")),
+        ("Description", field("description=")),
+    ] {
+        push(&mut json, k, v);
+    }
+    for (k, v) in [
+        ("Brand", getprop("ro.product.brand")),
+        ("Model", getprop("ro.product.model")),
+        ("Android", getprop("ro.build.version.release")),
+        ("Kernel", kernel),
+        ("Architecture", getprop("ro.product.cpu.abi")),
+        ("Root", root.to_string()),
+    ] {
+        push(&mut json, k, &v);
+    }
     json.push_str(",\"Latency\":\"—\",\"Jitter\":\"—\",\"Loss\":0,\"Timestamp\":0}\n");
     let _ = atomic_write_opt(&store.path("Data.json"), json.as_bytes(), false);
 }
@@ -3575,20 +3352,17 @@ fn main() {
         }
         Some("stop") => cmd_stop(&store),
         Some("status") => cmd_status(&store),
-        Some("foreground") => match top_package() {
-            Some(package) => println!("{}", package),
-            None => println!("—"),
-        },
+        Some("foreground") => println!("{}", top_package().as_deref().unwrap_or("—")),
         Some("bootstrap") => cmd_bootstrap(&store),
         Some("boot-state") => cmd_boot_state(&store),
         Some("profile") => cmd_profile(&store, &args[1..]),
         Some("pref") => cmd_pref(&store, &args[1..]),
         Some("tweaks") => cmd_tweaks(),
-        Some("check") => cmd_check(&store, args.get(1).map(String::as_str).unwrap_or("")),
+        Some("check") => cmd_check(&store, args.get(1).map_or("", String::as_str)),
         Some("probe-qdisc") => cmd_probe_qdisc(),
         Some("uplink") => cmd_uplink(&store, &args[1..]),
         Some("log_level" | "log_buffer" | "theme" | "language") => {
-            cmd_setting(&store, args[0].as_str(), &args[1..])
+            cmd_setting(&store, &args[0], &args[1..])
         }
         Some("export_log") => cmd_export_log(&store),
         Some("save") => cmd_save(&store, &args[1..]),
@@ -3615,16 +3389,15 @@ mod tests {
 
     #[test]
     fn json_round_trip() {
-        let text = "{\"A\":\"ON\",\"B\":\"quote \\\" and \\\\ slash\",\"C\":\"line\\nbreak\"}";
-        let map = parse_flat(text);
+        let map =
+            parse_flat("{\"A\":\"ON\",\"B\":\"quote \\\" and \\\\ slash\",\"C\":\"line\\nbreak\"}");
         assert_eq!(map.get("A").map(String::as_str), Some("ON"));
         assert_eq!(
             map.get("B").map(String::as_str),
             Some("quote \" and \\ slash")
         );
         assert_eq!(map.get("C").map(String::as_str), Some("line\nbreak"));
-        let again = parse_flat(&serialize_flat(&map));
-        assert_eq!(map, again);
+        assert_eq!(map, parse_flat(&serialize_flat(&map)));
     }
 
     #[test]
@@ -3632,7 +3405,7 @@ mod tests {
         let mut map = HashMap::new();
         map.insert("K".to_string(), "bell\u{7} end".to_string());
         let text = serialize_flat(&map);
-        assert!(text.contains("\\u0007"), "{}", text);
+        assert!(text.contains("\\u0007"), "{text}");
         assert_eq!(parse_flat(&text), map);
     }
 
@@ -3712,35 +3485,21 @@ mod tests {
         let mut map = HashMap::new();
         map.insert("App".to_string(), "Café 🎮".to_string());
         map.insert("Mix".to_string(), "a\"b\\c café\nend".to_string());
-        let text = serialize_flat(&map);
-        assert_eq!(parse_flat(&text), map);
+        assert_eq!(parse_flat(&serialize_flat(&map)), map);
     }
 
     #[test]
     fn ping_parser_handles_zero_one_two_replies() {
-        let two = "\
-PING 1.1.1.1 (1.1.1.1) 56(84) bytes of data.
-64 bytes from 1.1.1.1: icmp_seq=1 ttl=57 time=18.4 ms
-64 bytes from 1.1.1.1: icmp_seq=2 ttl=57 time=21.2 ms
-
---- 1.1.1.1 ping statistics ---
-2 packets transmitted, 2 received, 0% packet loss, time 1001ms
-";
-        let (rtts, count) = parse_ping_rtts(two);
-        assert_eq!(count, 2);
-        assert_eq!(rtts, [18.4, 21.2]);
-
-        let one = "\
-64 bytes from 1.1.1.1: icmp_seq=1 ttl=57 time=12.6 ms
-2 packets transmitted, 1 received, 50% packet loss, time 1001ms
-";
+        let two = "PING 1.1.1.1 (1.1.1.1) 56(84) bytes of data.\n64 bytes from 1.1.1.1: icmp_seq=1 ttl=57 time=18.4 ms\n64 bytes from 1.1.1.1: icmp_seq=2 ttl=57 time=21.2 ms\n\n--- 1.1.1.1 ping statistics ---\n2 packets transmitted, 2 received, 0% packet loss, time 1001ms\n";
+        assert_eq!(parse_ping_rtts(two), ([18.4, 21.2], 2));
+        let one = "64 bytes from 1.1.1.1: icmp_seq=1 ttl=57 time=12.6 ms\n2 packets transmitted, 1 received, 50% packet loss, time 1001ms\n";
         let (rtts, count) = parse_ping_rtts(one);
         assert_eq!(count, 1);
         assert_eq!(rtts[0], 12.6);
-
-        let none = "2 packets transmitted, 0 received, 100% packet loss, time 1001ms\n";
-        let (_, count) = parse_ping_rtts(none);
-        assert_eq!(count, 0);
+        assert_eq!(
+            parse_ping_rtts("2 packets transmitted, 0 received, 100% packet loss, time 1001ms\n").1,
+            0
+        );
     }
 
     #[test]
@@ -3766,7 +3525,6 @@ PING 1.1.1.1 (1.1.1.1) 56(84) bytes of data.
             after.get("com.two.app").map(String::as_str),
             Some("Multitasking")
         );
-
         assert!(store.set_pref("QDISC", "cake"));
         assert_eq!(store.pref("QDISC").as_deref(), Some("cake"));
         let mut external = store.read_map_raw(PREF_FILE);
@@ -3789,7 +3547,7 @@ PING 1.1.1.1 (1.1.1.1) 56(84) bytes of data.
         map.insert("LogBuffer".to_string(), "2k".to_string());
         assert!(store.write_map(PREF_FILE, &map));
         for index in 0..200 {
-            store.log("Info", &format!("line {} {}", index, "x".repeat(80)));
+            store.log("Info", &format!("line {index} {}", "x".repeat(80)));
         }
         let text = fs::read_to_string(store.path(LOG_FILE)).unwrap();
         assert!(text.len() <= 2048, "log grew past the cap: {}", text.len());
@@ -3818,58 +3576,50 @@ PING 1.1.1.1 (1.1.1.1) 56(84) bytes of data.
             "usb0",
             "xyz",
         ] {
-            assert!(!interface_eligible(name), "{}", name);
+            assert!(!interface_eligible(name), "{name}");
         }
         for name in ["wlan0", "rmnet_data0", "ccmni0", "eth0", "gprs", "enp0s2"] {
-            assert!(interface_eligible(name), "{}", name);
+            assert!(interface_eligible(name), "{name}");
         }
     }
 
     #[test]
     fn egress_lines_classifies_parents() {
-        let text = "\
-qdisc mq 0: root
-qdisc fq_codel 0: parent 1:1 limit 1024p
-qdisc clsact ffff: parent ffff:fff1
-qdisc ingress ffff:fff1 parent ffff:fff1
-qdisc fq 0: parent abc
-";
-        let lines = egress_lines(text);
+        let text = "qdisc mq 0: root\nqdisc fq_codel 0: parent 1:1 limit 1024p\nqdisc clsact ffff: parent ffff:fff1\nqdisc ingress ffff:fff1 parent ffff:fff1\nqdisc fq 0: parent abc\n";
         assert_eq!(
-            lines,
+            egress_lines(text),
             vec![
                 ("mq".to_string(), "root".to_string()),
                 ("fq_codel".to_string(), "1:1".to_string()),
-                ("fq".to_string(), "lossy".to_string()),
+                ("fq".to_string(), "lossy".to_string())
             ]
         );
     }
 
     #[test]
     fn qdisc_kind_reads_root_and_children() {
-        let root = egress_lines("qdisc fq_codel 0: root\n");
-        assert_eq!(qdisc_kind(&root), "fq_codel");
-        let uniform = egress_lines("qdisc mq 0: root\nqdisc fq_codel 0: parent 1:1\n");
-        assert_eq!(qdisc_kind(&uniform), "fq_codel");
-        let mixed = egress_lines(
-            "qdisc mq 0: root\nqdisc fq_codel 0: parent 1:1\nqdisc sfq 0: parent 1:2\n",
+        assert_eq!(
+            qdisc_kind(&egress_lines("qdisc fq_codel 0: root\n")),
+            "fq_codel"
         );
-        assert_eq!(qdisc_kind(&mixed), "custom");
+        assert_eq!(
+            qdisc_kind(&egress_lines(
+                "qdisc mq 0: root\nqdisc fq_codel 0: parent 1:1\n"
+            )),
+            "fq_codel"
+        );
+        assert_eq!(
+            qdisc_kind(&egress_lines(
+                "qdisc mq 0: root\nqdisc fq_codel 0: parent 1:1\nqdisc sfq 0: parent 1:2\n"
+            )),
+            "custom"
+        );
         assert_eq!(qdisc_kind(&[]), "none");
     }
 
     #[test]
     fn low_latency_mask_takes_the_first_completed_client() {
-        let text = "\
-Dump of ClientModeImpl
-  curState=<QUIT>
-  mPowerSaveDisableRequests: 3
-  Supplicant state: COMPLETED
-Dump of ClientModeImpl
-  curState=<CONNECTED>
-  mPowerSaveDisableRequests: 2
-  Supplicant state: COMPLETED
-";
+        let text = "Dump of ClientModeImpl\n  curState=<QUIT>\n  mPowerSaveDisableRequests: 3\n  Supplicant state: COMPLETED\nDump of ClientModeImpl\n  curState=<CONNECTED>\n  mPowerSaveDisableRequests: 2\n  Supplicant state: COMPLETED\n";
         assert_eq!(low_latency_mask(text), Some(2));
         assert_eq!(low_latency_mask("nothing here"), None);
     }
@@ -3884,20 +3634,20 @@ Dump of ClientModeImpl
         map.insert("LogBuffer".to_string(), "2k".to_string());
         assert!(store.write_map(PREF_FILE, &map));
         for index in 0..40 {
-            store.log("Debug", &format!("noise {} {}", index, "y".repeat(60)));
+            store.log("Debug", &format!("noise {index} {}", "y".repeat(60)));
             store.log("Info", if index % 2 == 0 { "alpha" } else { "beta" });
         }
         map.insert("LogLevel".to_string(), "Info".to_string());
         assert!(store.write_map(PREF_FILE, &map));
         for index in 0..100 {
-            store.log("Info", &format!("filler {}", index));
+            store.log("Info", &format!("filler {index}"));
         }
         let text = fs::read_to_string(store.path(LOG_FILE)).unwrap();
         assert!(!text.contains("noise"), "over-level lines survived");
         let mut seen = std::collections::HashSet::new();
         for line in text.lines() {
-            let key = line.find("] ").map(|at| &line[at + 2..]).unwrap_or(line);
-            assert!(seen.insert(key), "duplicate log key: {}", key);
+            let key = log_key(line);
+            assert!(seen.insert(key), "duplicate log key: {key}");
         }
         let _ = fs::remove_dir_all(&dir);
     }
@@ -3915,7 +3665,7 @@ Dump of ClientModeImpl
             store.log("Info", "same message");
         }
         let text = fs::read_to_string(store.path(LOG_FILE)).unwrap();
-        assert_eq!(text.lines().count(), 1, "{}", text);
+        assert_eq!(text.lines().count(), 1, "{text}");
         let _ = fs::remove_dir_all(&dir);
     }
 }
