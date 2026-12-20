@@ -17,40 +17,33 @@
     --botnav-h: calc(68px + var(--safe-bottom));
     --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
     --ease-smooth: cubic-bezier(0.2, 1, 0.2, 1);
-
     --pri: var(--primary, #A8C7FA);
     --on-pri: var(--onPrimary, #063158);
     --pri-mix-40: color-mix(in srgb, var(--pri) 40%, transparent);
     --pri-mix-14: color-mix(in srgb, var(--pri) 14%, transparent);
     --sec-c: var(--secondaryContainer, var(--pri-mix-14));
     --on-sec-c: var(--onSecondaryContainer, var(--pri));
-
     --bg: var(--background, #111418);
     --surf-lo: var(--surfaceContainerLow, var(--surface, #191C20));
     --surf-c: var(--surfaceContainer, var(--surface, #1D2024));
     --surf-hi: var(--surfaceContainerHigh, var(--surfaceVariant, #282A2F));
     --surf-xhi: var(--surfaceContainerHighest, var(--surfaceVariant, #33353A));
-
     --on-surf: var(--onSurface, #E2E2E9);
     --on-surf-var: var(--onSurfaceVariant, #C4C6D0);
     --line: var(--outline, var(--onSurfaceVariant, #8E9099));
     --out-var: var(--outlineVariant, #44474E);
     --divider: color-mix(in srgb, var(--out-var) 45%, transparent);
-
     --Good: #6EF2A8;
     --Warn: #FFD166;
     --Bad: var(--error, #F2B8B5);
     --brand-telegram: #26A5E4;
-
     --loader: 25px;
     --loader-ring: 3px;
-
     --fs-display: 28px;
     --fs-heading: 17px;
     --fs-title: 15px;
     --fs-body: 13px;
     --fs-caption: 11px;
-
     --fs-category: 17px;
     --fs-nav: 12px;
 }
@@ -68,7 +61,6 @@
         --on-surf-var: var(--onSurfaceVariant, #44474E);
         --line: var(--outline, var(--onSurfaceVariant, #74777F));
         --out-var: var(--outlineVariant, #C4C6D0);
-
         --Good: #0B7A4B;
         --Warn: #9A5B00;
         --Bad: var(--error, #B3261E);
@@ -254,17 +246,14 @@ textarea {
     --page-lane: 400%;
 }
 
-.Pages.Dragging .Page {
+.Pages.Dragging .Page,
+.Page.Pulling {
     transition: none !important;
 }
 
 .Pages.Bounce .Page,
 .Page.BounceY {
     transition: transform var(--bounce-ms, 480ms) var(--bounce-ease);
-}
-
-.Page.Pulling {
-    transition: none !important;
 }
 
 .Page.Pulling,
@@ -292,6 +281,8 @@ textarea {
     align-items: center;
     padding: 8px 0 10px;
     gap: 4px;
+    cursor: pointer;
+    transition: transform 0.15s ease;
 }
 
 .NavigationBar svg,
@@ -299,7 +290,6 @@ textarea {
     width: 64px;
     height: 32px;
     padding: 4px 20px;
-    box-sizing: border-box;
     border-radius: 16px;
     fill: var(--on-surf-var);
     transition: fill 0.2s, background-color 0.25s var(--ease-smooth), transform 0.25s var(--spring);
@@ -329,8 +319,6 @@ textarea {
     opacity: 1;
 }
 
-.NavigationBar,
-.NavigationBarActive,
 .chip {
     cursor: pointer;
     transition: transform 0.15s ease;
@@ -359,7 +347,6 @@ textarea {
     height: 100%;
     object-fit: cover;
     opacity: 0;
-    animation: none;
 }
 
 .Banner:first-of-type {
@@ -389,17 +376,14 @@ textarea {
 @keyframes BannerCrossfade {
 
     0%,
-    18.5% {
+    18.5%,
+    100% {
         opacity: 1;
     }
 
     20%,
     98.5% {
         opacity: 0;
-    }
-
-    100% {
-        opacity: 1;
     }
 }
 
@@ -481,7 +465,6 @@ textarea {
     flex-shrink: 0;
 }
 
-
 .IndexRow {
     display: flex;
     align-items: center;
@@ -542,6 +525,10 @@ textarea {
     border-bottom: 1px solid var(--divider);
 }
 
+#PageSettings .Tweak {
+    align-items: center;
+}
+
 .TweakIcon {
     width: 38px;
     height: 38px;
@@ -563,10 +550,6 @@ textarea {
     color: var(--on-surf);
     letter-spacing: -0.1px;
     line-height: 1.3;
-}
-
-#PageSettings .Tweak {
-    align-items: center;
 }
 
 .TweakDescription {
@@ -727,18 +710,18 @@ textarea {
     display: none;
 }
 
-@keyframes TweakSelectIn {
-    from {
-        opacity: 0;
-        transform: scaleY(0.92) translateY(-4px);
-    }
-}
-
 .TweakSelect.TweakSelectUp .TweakSelectMenu {
     top: auto;
     bottom: calc(100% + 6px);
     transform-origin: bottom;
     animation-name: TweakSelectInUp;
+}
+
+@keyframes TweakSelectIn {
+    from {
+        opacity: 0;
+        transform: scaleY(0.92) translateY(-4px);
+    }
 }
 
 @keyframes TweakSelectInUp {
@@ -754,7 +737,7 @@ textarea {
     justify-content: space-between;
     gap: 8px;
     width: 100%;
-    padding: 12px 12px;
+    padding: 12px;
     border: 0;
     border-radius: 10px;
     background: transparent;
@@ -943,7 +926,6 @@ textarea {
     border: 1px solid var(--out-var);
     border-radius: 14px;
     padding: 10px 38px 10px 14px;
-    font: inherit;
     font-size: var(--fs-body);
 }
 
@@ -1181,22 +1163,23 @@ textarea {
     min-width: 0;
 }
 
+.AppName,
+.AppPackage {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .AppName {
     font-size: var(--fs-body);
     font-weight: 600;
     color: var(--on-surf);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
 .AppPackage {
     font-size: var(--fs-caption);
     color: var(--on-surf-var);
     letter-spacing: 0.1px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
 .AppEmpty {
@@ -1242,7 +1225,6 @@ textarea {
     --surf-c: #FFFFFF;
     --surf-hi: #F1F2F5;
     --surf-xhi: #E7E9ED;
-
     --pri: #3482FF;
     --pri-ink: #1F6FEB;
     --on-pri: #FFFFFF;
@@ -1250,41 +1232,16 @@ textarea {
     --pri-mix-14: color-mix(in srgb, var(--pri) 14%, transparent);
     --sec-c: var(--pri-mix-14);
     --on-sec-c: var(--pri-ink);
-
     --line: #DCE0E6;
     --out-var: #E7E9EE;
     --divider: #E7EAEF;
-
     --Good: #0B7A4B;
     --Warn: #9A5B00;
     --Bad: #C0392B;
-
     --mx-card: 20px;
     --mx-ctl: 12px;
     --mx-shadow: 0 1px 2px rgb(16 24 40 / 0.04), 0 14px 32px -24px rgb(16 24 40 / 0.35);
     --mx-shadow-pop: 0 18px 44px -20px rgb(16 24 40 / 0.40), 0 2px 8px rgb(16 24 40 / 0.05);
-}
-
-@media (prefers-color-scheme: dark) {
-    [data-theme="MiuiX"] {
-        --bg: #000000;
-        --on-surf: #F2F2F7;
-        --on-surf-var: #8E8E93;
-        --surf-lo: #000000;
-        --surf-c: #1C1C1E;
-        --surf-hi: #2C2C2E;
-        --surf-xhi: #3A3A3C;
-        --pri-ink: #6EA8FF;
-        --pri-mix-14: color-mix(in srgb, var(--pri) 22%, transparent);
-        --line: #3A3A3C;
-        --out-var: #2C2C2E;
-        --divider: #26262A;
-        --Good: #6EF2A8;
-        --Warn: #FFD166;
-        --Bad: #FF8F8A;
-        --mx-shadow: 0 1px 2px rgb(0 0 0 / 0.5);
-        --mx-shadow-pop: 0 20px 44px -18px rgb(0 0 0 / 0.8);
-    }
 }
 
 [data-theme="MiuiX"] .Page {
@@ -1365,7 +1322,6 @@ textarea {
 [data-theme="MiuiX"] .IndexRow {
     padding: 11px 0;
     gap: 12px;
-    border-bottom-color: var(--divider);
 }
 
 [data-theme="MiuiX"] .IndexRowValue {
@@ -1373,10 +1329,7 @@ textarea {
     font-variant-numeric: tabular-nums;
 }
 
-[data-theme="MiuiX"] #PageTweaks {
-    gap: 0;
-}
-
+[data-theme="MiuiX"] #PageTweaks,
 [data-theme="MiuiX"] #PageSettings {
     gap: 0;
 }
@@ -1384,7 +1337,6 @@ textarea {
 [data-theme="MiuiX"] .TweakCategory {
     padding: 20px 4px 6px;
     font-weight: 700;
-    text-transform: none;
     color: var(--on-surf);
 }
 
@@ -1394,19 +1346,17 @@ textarea {
     padding: 0 16px;
     border: 0;
     border-radius: 0;
-    background: var(--surf-c);
     box-shadow: none;
 }
 
-[data-theme="MiuiX"] #PageSettings>.Card:first-child {
+[data-theme="MiuiX"] #PageSettings>.Card:first-child,
+[data-theme="MiuiX"] #PageSettings>.Card:nth-child(2) {
     border-radius: var(--mx-card);
     box-shadow: var(--mx-shadow);
 }
 
 [data-theme="MiuiX"] #PageSettings>.Card:nth-child(2) {
     margin-top: 14px;
-    border-radius: var(--mx-card);
-    box-shadow: var(--mx-shadow);
 }
 
 [data-theme="MiuiX"] #PageSettings>.Card:nth-child(3) {
@@ -1594,12 +1544,6 @@ textarea {
     box-shadow: 0 -1px 0 var(--divider);
 }
 
-[data-theme="MiuiX"] .NavigationBar,
-[data-theme="MiuiX"] .NavigationBarActive {
-    padding: 8px 0 10px;
-    gap: 4px;
-}
-
 [data-theme="MiuiX"] .NavigationBar svg,
 [data-theme="MiuiX"] .NavigationBarActive svg {
     width: 28px;
@@ -1607,7 +1551,6 @@ textarea {
     padding: 0;
     border-radius: 8px;
     background: transparent;
-    fill: var(--on-surf-var);
     transition: transform 0.26s var(--spring), fill 0.2s var(--ease-smooth);
 }
 
@@ -1669,6 +1612,26 @@ textarea {
 }
 
 @media (prefers-color-scheme: dark) {
+    [data-theme="MiuiX"] {
+        --bg: #000000;
+        --on-surf: #F2F2F7;
+        --on-surf-var: #8E8E93;
+        --surf-lo: #000000;
+        --surf-c: #1C1C1E;
+        --surf-hi: #2C2C2E;
+        --surf-xhi: #3A3A3C;
+        --pri-ink: #6EA8FF;
+        --pri-mix-14: color-mix(in srgb, var(--pri) 22%, transparent);
+        --line: #3A3A3C;
+        --out-var: #2C2C2E;
+        --divider: #26262A;
+        --Good: #6EF2A8;
+        --Warn: #FFD166;
+        --Bad: #FF8F8A;
+        --mx-shadow: 0 1px 2px rgb(0 0 0 / 0.5);
+        --mx-shadow-pop: 0 20px 44px -18px rgb(0 0 0 / 0.8);
+    }
+
     [data-theme="MiuiX"] .Card {
         box-shadow: none;
     }
@@ -1681,11 +1644,11 @@ textarea {
         background: color-mix(in srgb, #2C2C2E 94%, transparent);
     }
 
-    [data-theme="MiuiX"] .BannerWrap::after {
-        background: linear-gradient(to top, rgb(0 0 0 / 0.50), rgb(0 0 0 / 0) 50%);
-    }
-
     [data-theme="MiuiX"] .BannerWrap {
         box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.05);
+    }
+
+    [data-theme="MiuiX"] .BannerWrap::after {
+        background: linear-gradient(to top, rgb(0 0 0 / 0.50), rgb(0 0 0 / 0) 50%);
     }
 }
