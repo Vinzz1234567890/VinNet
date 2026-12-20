@@ -1,5 +1,4 @@
 import sys
-
 from PIL import Image, ImageChops, ImageDraw
 
 if len(sys.argv) != 3:
@@ -15,21 +14,16 @@ output = sys.argv[2]
 width, height = source.size
 
 scale = max(SIZE / width, SIZE / height)
-tx = SIZE / 2 - width * FOCUS_X * scale
-ty = SIZE / 2 - height * FOCUS_Y * scale
-tx = min(0.0, max(SIZE - width * scale, tx))
-ty = min(0.0, max(SIZE - height * scale, ty))
+tx = min(0.0, max(SIZE - width * scale, SIZE / 2 - width * FOCUS_X * scale))
+ty = min(0.0, max(SIZE - height * scale, SIZE / 2 - height * FOCUS_Y * scale))
+left, top, side = -tx / scale, -ty / scale, SIZE / scale
+icon = source.crop(
+    (round(left), round(top), round(left + side), round(top + side))
+).resize((SIZE, SIZE), Image.Resampling.LANCZOS)
 
-left = -tx / scale
-top = -ty / scale
-side = SIZE / scale
-icon = source.crop((round(left), round(top), round(left + side), round(top + side)))
-icon = icon.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
-
-mask = Image.new("L", (SIZE * SUPERSAMPLE, SIZE * SUPERSAMPLE), 0)
-ImageDraw.Draw(mask).ellipse(
-    (0, 0, SIZE * SUPERSAMPLE - 1, SIZE * SUPERSAMPLE - 1), fill=255
-)
+mask_size = SIZE * SUPERSAMPLE
+mask = Image.new("L", (mask_size, mask_size), 0)
+ImageDraw.Draw(mask).ellipse((0, 0, mask_size - 1, mask_size - 1), fill=255)
 mask = mask.resize((SIZE, SIZE), Image.Resampling.LANCZOS)
 
 icon.putalpha(ImageChops.multiply(icon.getchannel("A"), mask))
