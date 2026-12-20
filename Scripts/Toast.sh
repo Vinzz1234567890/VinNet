@@ -8,6 +8,17 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 }
 SIGNING_ENV="${VINNET_SIGNING_ENV:-$ROOT/Build/Signing/ToastSigning.env}"
 
+add_java_home() {
+    [ -n "${JAVA_HOME:-}" ] || return 0
+    java_home=$JAVA_HOME
+    command -v cygpath > /dev/null 2>&1 && java_home=$(cygpath -u "$JAVA_HOME")
+    [ -x "$java_home/bin/$1" ] && PATH="$java_home/bin:$PATH" || :
+}
+
+win_path() {
+    command -v cygpath > /dev/null 2>&1 && cygpath -w "$1" || printf '%s\n' "$1"
+}
+
 create_keystore() {
     signing_dir="${VINNET_SIGNING_DIR:-$(dirname "$SIGNING_ENV")}"
     ks_path="$signing_dir/VinNetToast.p12"
@@ -20,11 +31,7 @@ create_keystore() {
         exit 1
     fi
 
-    if [ -n "$JAVA_HOME" ]; then
-        java_home=$JAVA_HOME
-        command -v cygpath > /dev/null 2>&1 && java_home=$(cygpath -u "$JAVA_HOME")
-        [ -x "$java_home/bin/keytool" ] && PATH="$java_home/bin:$PATH"
-    fi
+    add_java_home keytool
     command -v keytool > /dev/null 2>&1 || {
         echo "! keytool not found. Install a JDK or set JAVA_HOME." >&2
         exit 1
@@ -33,14 +40,7 @@ create_keystore() {
     mkdir -p "$signing_dir"
     umask 077
     pass=$("${PYTHON:-python}" -c 'import secrets; print(secrets.token_urlsafe(24))')
-
-    "${PYTHON:-python}" - "$ks_path" "$env_path" << 'PY'
-import os
-import sys
-for path in sys.argv[1:]:
-    if os.path.exists(path):
-        os.remove(path)
-PY
+    "${PYTHON:-python}" -c 'import os, sys; [os.remove(p) for p in sys.argv[1:] if os.path.exists(p)]' "$ks_path" "$env_path"
 
     keytool -genkeypair \
         -alias "$alias" \
@@ -92,6 +92,7 @@ fi
     echo "! Python with Pillow is required (set PYTHON to its path)" >&2
     exit 1
 }
+
 SDK="${ANDROID_HOME:-${LOCALAPPDATA:-$HOME/AppData/Local}/Android/Sdk}"
 BT="${BUILD_TOOLS:-$SDK/build-tools/37.0.0}"
 AJ="${ANDROID_JAR:-$SDK/platforms/android-37.2/android.jar}"
@@ -101,12 +102,8 @@ KEY_ALIAS="${KEY_ALIAS:-vinnettoast}"
 KEY_PASS="${KEY_PASSWORD:-$KS_PASS}"
 OUT="$ROOT/Build/Toast"
 APK="$ROOT/Module/Toast/VinNetToast.apk"
-if [ -n "$JAVA_HOME" ]; then
-    java_home=$JAVA_HOME
-    command -v cygpath > /dev/null 2>&1 && java_home=$(cygpath -u "$JAVA_HOME")
-    [ -x "$java_home/bin/javac" ] && PATH="$java_home/bin:$PATH"
-fi
 
+add_java_home javac
 VERSION=$(sed -n 's/^version=//p' "$ROOT/Module/module.prop")
 VERSION_CODE=$(sed -n 's/^versionCode=//p' "$ROOT/Module/module.prop")
 
@@ -118,7 +115,6 @@ VERSION_CODE=$(sed -n 's/^versionCode=//p' "$ROOT/Module/module.prop")
     echo "! Module/module.prop has no versionCode"
     exit 1
 }
-
 [ -f "$AJ" ] || {
     echo "! Missing $AJ"
     exit 1
@@ -129,18 +125,20 @@ for f in "$BT/aapt2.exe" "$BT/zipalign.exe" "$BT/lib/d8.jar" "$BT/lib/apksigner.
         exit 1
     }
 done
+
 if ! command -v javac > /dev/null 2>&1; then
     for d in "/c/Program Files/Eclipse Adoptium"/jdk-*/bin; do
-        if [ -x "$d/javac" ]; then
+        [ -x "$d/javac" ] && {
             PATH="$d:$PATH"
             break
-        fi
+        }
     done
 fi
 command -v javac > /dev/null 2>&1 || {
     echo "! javac not found. Install a JDK or set JAVA_HOME."
     exit 1
 }
+
 [ -n "$KS" ] || {
     echo "! KEYSTORE must point to a private VinNet release keystore" >&2
     exit 1
@@ -157,16 +155,11 @@ command -v javac > /dev/null 2>&1 || {
     echo "! KEY_ALIAS must be set" >&2
     exit 1
 }
-ks_for_java=$KS
-if command -v cygpath > /dev/null 2>&1; then
-    ks_for_java=$(cygpath -w "$KS")
-fi
+
+ks_for_java=$(win_path "$KS")
+out_clean=$(win_path "$OUT")
 export KEYSTORE_PASSWORD="$KS_PASS" KEY_PASSWORD="$KEY_PASS"
 
-out_clean=$OUT
-if command -v cygpath > /dev/null 2>&1; then
-    out_clean=$(cygpath -w "$OUT")
-fi
 "$PY_BIN" -c 'import shutil, sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$out_clean"
 mkdir -p "$OUT/Dex" "$OUT/Assets" "$OUT/Res/drawable" "$ROOT/Build" "$ROOT/Module/Toast"
 cp "$ROOT/Module/webroot/Assets/VinNetBanner2.webp" "$OUT/Assets/Banner.webp"
@@ -191,8 +184,7 @@ cp "$ROOT/Module/webroot/Assets/VinNetBanner2.webp" "$OUT/Assets/Banner.webp"
     --release --lib "$AJ" --output "$OUT/Dex" $(find . -name '*.class'))
 
 "$PY_BIN" - "$OUT/Base.apk" "$OUT/Dex/classes.dex" "$OUT/Unsigned.apk" << 'PY'
-import sys
-import zipfile
+import sys, zipfile
 
 base, dex, output = sys.argv[1], sys.argv[2], sys.argv[3]
 with zipfile.ZipFile(base) as src, zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as dst:
@@ -213,9 +205,6 @@ java -Xmx1024M -Xss1m -XX:TieredStopAtLevel=1 --enable-native-access=ALL-UNNAMED
     --out "$APK" \
     "$OUT/Aligned.apk"
 
-idsig=$APK.idsig
-if command -v cygpath > /dev/null 2>&1; then
-    idsig=$(cygpath -w "$idsig")
-fi
+idsig=$(win_path "$APK.idsig")
 "$PY_BIN" -c 'import os, sys; p = sys.argv[1]; os.path.exists(p) and os.remove(p)' "$idsig"
 echo "Built Module/Toast/VinNetToast.apk"
