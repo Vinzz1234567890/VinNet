@@ -333,8 +333,8 @@ textarea {
 .BannerWrap {
     position: relative;
     width: 100%;
-    height: 20%;
-    border-radius: 32px;
+    aspect-ratio: 508 / 152;
+    border-radius: 28px;
     overflow: hidden;
     flex-shrink: 0;
     border: 1px solid var(--divider);
@@ -389,52 +389,47 @@ textarea {
 
 .ProcessOverlay {
     position: absolute;
-    bottom: 14px;
-    left: 14px;
+    bottom: 10px;
+    left: 10px;
+    z-index: 2;
+    max-width: calc(100% - 20px);
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 6px;
-    padding: 7px 12px;
-    background: rgb(0 0 0 / 0.45);
-    border-radius: 14px;
-    border: 1px solid rgb(255 255 255 / 0.08);
-    box-shadow: 0 4px 16px rgb(0 0 0 / 0.35);
+    padding: 5px 10px;
+    background: rgb(12 14 18 / 0.80);
+    border-radius: 12px;
+    border: 1px solid rgb(255 255 255 / 0.14);
+}
+
+.ProcessState,
+.ProcessLabel,
+.ProcessSep,
+.ProcessValue {
+    font-size: var(--fs-caption);
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.ProcessState,
+.ProcessValue {
+    font-weight: 700;
+    color: #F5F7FA;
 }
 
 .ProcessLabel,
-.ProcessValue {
-    font-size: var(--fs-caption);
-    font-weight: 700;
-    color: rgb(255 255 255 / 0.5);
-    line-height: 1;
+.ProcessSep {
+    font-weight: 600;
+    color: rgb(255 255 255 / 0.82);
 }
 
 .ProcessLabel {
-    letter-spacing: 0.8px;
-    text-transform: uppercase;
-}
-
-.ProcessDot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    align-self: center;
-    background: rgb(255 255 255 / 0.35);
-    transition: background 0.2s;
-}
-
-.ProcessOverlay[data-state="on"] .ProcessDot {
-    background: #6EF2A8;
-    box-shadow: 0 0 6px rgb(110 242 168 / 0.6);
-}
-
-.ProcessOverlay[data-state="off"] .ProcessDot {
-    background: #F2B8B5;
+    letter-spacing: 0.5px;
 }
 
 .ProcessValue {
     font-variant-numeric: tabular-nums;
-    letter-spacing: 0.5px;
+    letter-spacing: 0.3px;
     transition: opacity 0.15s;
 }
 
@@ -490,9 +485,208 @@ textarea {
 }
 
 #Latency,
-#Jitter {
+#Jitter,
+#Loss {
     transition: opacity 0.15s;
     font-variant-numeric: tabular-nums;
+}
+
+.MonitorHeader {
+    justify-content: space-between;
+    margin-bottom: 12px;
+}
+
+.MonitorTitle {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.MonitorState {
+    font-size: var(--fs-caption);
+    font-weight: 600;
+    color: var(--on-surf-var);
+    letter-spacing: 0.1px;
+    flex-shrink: 0;
+}
+
+.MonitorState[data-state="live"] {
+    color: var(--Good);
+}
+
+.MonitorState[data-state="off"],
+.MonitorState[data-state="error"] {
+    color: var(--Bad);
+}
+
+.MonitorPrimary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--divider);
+}
+
+.MetricMeta {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    min-width: 0;
+}
+
+.MetricLabel {
+    font-size: var(--fs-body);
+    font-weight: 500;
+    color: var(--on-surf-var);
+    line-height: 1.25;
+}
+
+.MetricValue {
+    font-size: 19px;
+    font-weight: 700;
+    color: var(--on-surf);
+    line-height: 1.15;
+    letter-spacing: -0.3px;
+    font-variant-numeric: tabular-nums;
+}
+
+.MetricValuePrimary {
+    font-size: 28px;
+    font-weight: 800;
+    line-height: 1.05;
+    letter-spacing: -0.5px;
+    text-align: right;
+    flex-shrink: 0;
+}
+
+.MetricState {
+    font-size: var(--fs-caption);
+    font-weight: 600;
+    line-height: 1.2;
+    color: var(--on-surf-var);
+}
+
+.MonitorGrid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding-top: 14px;
+}
+
+.MonitorCell {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    min-width: 0;
+}
+
+.MonitorCell:first-child {
+    padding-right: 14px;
+    border-right: 1px solid var(--divider);
+}
+
+.MonitorCell:last-child {
+    padding-left: 14px;
+}
+
+.EnvSection {
+    display: flex;
+    flex-direction: column;
+}
+
+.EnvHeader {
+    margin: 4px 4px 8px;
+}
+
+.EnvList {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.EnvItem {
+    background: var(--surf-c);
+    border: 1px solid var(--divider);
+    border-radius: 6px;
+    padding: 12px 16px;
+    contain: style;
+}
+
+.EnvItem:first-child {
+    border-radius: 26px 26px 6px 6px;
+}
+
+.EnvItem:last-child {
+    border-radius: 6px 6px 26px 26px;
+}
+
+.EnvHero {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 16px;
+}
+
+.EnvIconBadge {
+    width: 38px;
+    height: 38px;
+    border-radius: 14px;
+    background: var(--sec-c);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+}
+
+.EnvIconBadge svg {
+    width: 20px;
+    height: 20px;
+    fill: var(--on-sec-c);
+}
+
+.EnvHeroText {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.EnvBrand {
+    font-size: var(--fs-caption);
+    font-weight: 600;
+    color: var(--on-surf-var);
+    line-height: 1.2;
+}
+
+.EnvModel {
+    font-size: var(--fs-heading);
+    font-weight: 700;
+    color: var(--on-surf);
+    line-height: 1.2;
+    letter-spacing: -0.2px;
+    overflow-wrap: break-word;
+}
+
+.EnvRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.EnvRowStack {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+}
+
+.EnvKernelValue {
+    text-align: left;
+    width: 100%;
+    overflow-wrap: break-word;
+    word-break: normal;
 }
 
 .IndexRow:first-child,
@@ -1284,22 +1478,88 @@ textarea {
 
 [data-theme="MiuiX"] .ProcessOverlay {
     z-index: 2;
-    bottom: 12px;
-    left: 12px;
+    bottom: 10px;
+    left: 10px;
     padding: 5px 10px;
     border: 0;
     border-radius: 10px;
-    background: rgb(0 0 0 / 0.45);
+    background: rgb(12 14 18 / 0.80);
     box-shadow: none;
 }
 
-[data-theme="MiuiX"] .ProcessLabel {
-    letter-spacing: 0.9px;
-    color: rgb(255 255 255 / 0.60);
+[data-theme="MiuiX"] .ProcessLabel,
+[data-theme="MiuiX"] .ProcessSep {
+    color: rgb(255 255 255 / 0.82);
 }
 
+[data-theme="MiuiX"] .ProcessState,
 [data-theme="MiuiX"] .ProcessValue {
-    color: #FFFFFF;
+    color: #F5F7FA;
+}
+
+[data-theme="MiuiX"] .MonitorCard {
+    padding: 16px;
+}
+
+[data-theme="MiuiX"] .MonitorHeader {
+    margin-bottom: 12px;
+}
+
+[data-theme="MiuiX"] .EnvHeader {
+    margin: 4px 4px 8px;
+    font-weight: 700;
+    color: var(--on-surf);
+}
+
+[data-theme="MiuiX"] .EnvList {
+    gap: 0;
+    background: var(--surf-c);
+    border-radius: var(--mx-card);
+    box-shadow: var(--mx-shadow);
+    overflow: hidden;
+}
+
+[data-theme="MiuiX"] .EnvItem {
+    position: relative;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    padding: 12px 16px;
+}
+
+[data-theme="MiuiX"] .EnvItem:first-child {
+    padding: 14px 16px;
+    border-radius: 0;
+}
+
+[data-theme="MiuiX"] .EnvItem:last-child {
+    border-radius: 0;
+}
+
+[data-theme="MiuiX"] .EnvItem:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    bottom: 0;
+    height: 1px;
+    background: var(--divider);
+    pointer-events: none;
+}
+
+[data-theme="MiuiX"] .EnvItem.EnvHero:not(:last-child)::after {
+    left: 64px;
+}
+
+[data-theme="MiuiX"] .EnvIconBadge {
+    width: 36px;
+    height: 36px;
+    border-radius: 12px;
+    background: var(--pri-mix-14);
+}
+
+[data-theme="MiuiX"] .EnvIconBadge svg {
+    fill: var(--pri-ink);
 }
 
 [data-theme="MiuiX"] .Card {
@@ -1632,7 +1892,8 @@ textarea {
         --mx-shadow-pop: 0 20px 44px -18px rgb(0 0 0 / 0.8);
     }
 
-    [data-theme="MiuiX"] .Card {
+    [data-theme="MiuiX"] .Card,
+    [data-theme="MiuiX"] .EnvList {
         box-shadow: none;
     }
 
@@ -1650,5 +1911,19 @@ textarea {
 
     [data-theme="MiuiX"] .BannerWrap::after {
         background: linear-gradient(to top, rgb(0 0 0 / 0.50), rgb(0 0 0 / 0) 50%);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #WebUI.Ready .Banner,
+    .LoadingScreenAnimation {
+        animation: none;
+    }
+
+    #Latency,
+    #Jitter,
+    #Loss,
+    .ProcessValue {
+        transition: none;
     }
 }
