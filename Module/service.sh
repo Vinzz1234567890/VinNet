@@ -12,8 +12,5 @@ BIN="$ModuleDirectory/Binaries/$ABI/VinNet"
     printf 'VinNet missing for ABI %s\n' "$ABI" >&2
     exit 1
 }
-
-if [ $# -eq 0 ]; then
-    exec "$BIN" boot
-fi
+[ $# -eq 0 ] && set -- boot
 exec "$BIN" "$@"
