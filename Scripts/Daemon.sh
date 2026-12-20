@@ -4,6 +4,7 @@ set -e
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 ABI=${TARGET_ABI:-arm64-v8a}
 PLATFORM=${PLATFORM:-30}
+
 case "$PLATFORM" in
     '' | *[!0-9]*)
         echo "! PLATFORM must be a numeric API level: $PLATFORM"
@@ -30,18 +31,14 @@ command -v cargo-ndk > /dev/null 2>&1 || {
 }
 
 cd "$ROOT"
+mkdir -p Target
 stamp="Target/.platform-$ABI"
-[ -d Target ] || mkdir -p Target
 stamp_value=
-if [ -f "$stamp" ]; then
-    read -r stamp_value < "$stamp" || stamp_value=
-fi
-if [ "$stamp_value" != "$PLATFORM" ]; then
-    rm -rf "Target/$TRIPLE"
-fi
+[ -f "$stamp" ] && { read -r stamp_value < "$stamp" || stamp_value=; }
+[ "$stamp_value" = "$PLATFORM" ] || rm -rf "Target/$TRIPLE"
 
 cargo ndk -t "$ABI" --platform "$PLATFORM" build --release
 printf '%s\n' "$PLATFORM" > "$stamp"
-[ -d "Module/Binaries/$ABI" ] || mkdir -p "Module/Binaries/$ABI"
+mkdir -p "Module/Binaries/$ABI"
 cp "Target/$TRIPLE/release/VinNet" "Module/Binaries/$ABI/VinNet"
 echo "Built Module/Binaries/$ABI/VinNet"
