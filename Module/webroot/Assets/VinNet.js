@@ -151,6 +151,9 @@ const GetElement = ID => {
 const LatencyColor = v => v <= 30 ? 'var(--Good)' : v <= 50 ? 'var(--Warn)' : 'var(--Bad)';
 const JitterColor = v => v === 0 ? 'var(--Good)' : v <= 10 ? 'var(--Warn)' : 'var(--Bad)';
 const LossColor = JitterColor;
+const LatencyStatus = v => v <= 30 ? 'Good' : v <= 50 ? 'Fair' : 'High';
+const JitterStatus = v => v === 0 ? 'Stable' : v <= 10 ? 'Variable' : 'High';
+const LossStatus = v => v === 0 ? 'Clean' : v <= 10 ? 'Degraded' : 'High';
 
 const Languages = {
     English: { Label: 'English', File: null, Html: 'en', Codes: ['en'] },
@@ -586,7 +589,7 @@ function RenderEnvironment(Data) {
     }
 }
 
-let ProcessValue = null, DaemonChecked = false;
+let ProcessValue = null, ProcessStateEl = null, ProcessOverlayEl = null, DaemonChecked = false;
 
 async function EnsureDaemon() {
     if (DaemonChecked) return;
@@ -597,37 +600,66 @@ async function EnsureDaemon() {
 }
 
 function EnsureProcessOverlay() {
-    if (ProcessValue) return true;
-    const BannerWrap = document.querySelector('#PageDashboard .BannerWrap');
-    if (!BannerWrap) return false;
-    let Overlay = BannerWrap.querySelector('.ProcessOverlay');
-    if (!Overlay) {
-        Overlay = document.createElement('div');
-        Overlay.className = 'ProcessOverlay';
-        Overlay.innerHTML = '<span class="ProcessDot"></span><span class="ProcessLabel">PID</span><span class="ProcessValue" id="ProcessID">—</span>';
-        BannerWrap.appendChild(Overlay);
-    }
-    ProcessValue = Overlay.querySelector('#ProcessID');
-    return true;
+    if (ProcessValue && ProcessStateEl && ProcessOverlayEl) return true;
+    ProcessOverlayEl = document.getElementById('ProcessOverlay');
+    ProcessStateEl = document.getElementById('ProcessState');
+    ProcessValue = document.getElementById('ProcessID');
+    return Boolean(ProcessOverlayEl && ProcessStateEl && ProcessValue);
 }
 
 function SetProcessPID(PID) {
     if (!EnsureProcessOverlay()) return;
     const Next = PID || '—';
     if (ProcessValue.textContent !== Next) ProcessValue.textContent = Next;
-    const Overlay = ProcessValue.closest('.ProcessOverlay'), State = PID ? 'on' : 'off';
-    if (Overlay && Overlay.dataset.state !== State) Overlay.dataset.state = State;
+    const State = PID ? 'on' : 'off';
+    const LabelKey = PID ? 'Running' : 'Stopped';
+    if (ProcessOverlayEl.dataset.state !== State) ProcessOverlayEl.dataset.state = State;
+    if (ProcessStateEl.dataset.i18n !== LabelKey) ProcessStateEl.dataset.i18n = LabelKey;
+    const Label = T(LabelKey);
+    if (ProcessStateEl.textContent !== Label) ProcessStateEl.textContent = Label;
 }
 
 let LastMonitor = { Latency: null, Jitter: null, Loss: null };
 let LastSampleAt = 0, LastBeatAt = 0, MonitorUnusable = false, MonitorRequest = null, MonitorWarm = false;
 
-function SetMonitorValue(ID, Value, Color, Unit = ' ms') {
+function SetMonitorState(Key, State) {
+    const Element = GetElement('MonitorState');
+    if (!Element) return;
+    if (Element.dataset.state !== State) Element.dataset.state = State;
+    const Hide = !Key;
+    Element.hidden = Hide;
+    if (Hide) {
+        delete Element.dataset.i18n;
+        Element.textContent = '';
+        return;
+    }
+    if (Element.dataset.i18n !== Key) Element.dataset.i18n = Key;
+    const Next = T(Key);
+    if (Element.textContent !== Next) Element.textContent = Next;
+}
+
+function SetMonitorValue(ID, Value, Color, StatusFn, Unit = ' ms') {
     const Element = GetElement(ID);
+    const StateEl = GetElement(`${ID}State`);
+    if (!Element) return;
     const Empty = Value == null || Value === '—';
     const Next = Empty ? '—' : Value + Unit;
     const NextColor = Empty ? '' : Color(Value);
     if (Element.style.color !== NextColor) Element.style.color = NextColor;
+    if (StateEl) {
+        StateEl.hidden = Empty;
+        if (Empty) {
+            delete StateEl.dataset.i18n;
+            StateEl.textContent = '';
+            StateEl.style.color = '';
+        } else {
+            const StatusKey = StatusFn(Value);
+            if (StateEl.dataset.i18n !== StatusKey) StateEl.dataset.i18n = StatusKey;
+            const StatusText = T(StatusKey);
+            if (StateEl.textContent !== StatusText) StateEl.textContent = StatusText;
+            if (StateEl.style.color !== NextColor) StateEl.style.color = NextColor;
+        }
+    }
     if (Element.textContent === Next) return;
     Element.style.opacity = '0.3';
     Element.textContent = Next;
@@ -637,17 +669,18 @@ function SetMonitorValue(ID, Value, Color, Unit = ' ms') {
 function ApplyMonitor(Data) {
     if (Data.Latency === LastMonitor.Latency && Data.Jitter === LastMonitor.Jitter && Data.Loss === LastMonitor.Loss) return;
     LastMonitor = { Latency: Data.Latency, Jitter: Data.Jitter, Loss: Data.Loss };
-    SetMonitorValue('Latency', Data.Latency, LatencyColor);
-    SetMonitorValue('Jitter', Data.Jitter, JitterColor);
-    SetMonitorValue('Loss', Data.Loss, LossColor, '%');
+    SetMonitorValue('Latency', Data.Latency, LatencyColor, LatencyStatus);
+    SetMonitorValue('Jitter', Data.Jitter, JitterColor, JitterStatus);
+    SetMonitorValue('Loss', Data.Loss, LossColor, LossStatus, '%');
 }
 
 const FetchMonitor = () => MonitorRequest ??= SampleMonitor().finally(() => { MonitorRequest = null; });
 
 async function SampleMonitor() {
-    let Raw = '', Cached = null, PidRaw = '', Fresh = false;
+    let Raw = '', Cached = null, PidRaw = '', Fresh = false, ParseError = false;
     const Attempts = MonitorWarm || typeof window.ksu?.exec !== 'function' ? 1 : 5;
     for (let Attempt = 0; Attempt < Attempts; Attempt++) {
+        ParseError = false;
         try {
             Raw = await exec(`rm -f ${Core}/.UIHidden; touch ${Core}/Daemon.pid; cat ${Core}/Data.json 2>/dev/null; echo '#PID'; cat ${Core}/Daemon.pid 2>/dev/null; true`, true, 5000);
         } catch (Err) { Log('Monitor', `read | ${Err || 'failed'}`); }
@@ -656,7 +689,7 @@ async function SampleMonitor() {
         PidRaw = Split === -1 ? '' : Raw.slice(Split + 4).trim();
         Cached = null;
         if (JsonRaw) {
-            try { Cached = JSON.parse(JsonRaw); } catch (Err) { Log('Monitor', `${Err || 'parse failed'}`); }
+            try { Cached = JSON.parse(JsonRaw); } catch (Err) { ParseError = true; Log('Monitor', `${Err || 'parse failed'}`); }
         }
         const Age = Cached?.Timestamp ? Date.now() / 1000 - Cached.Timestamp : null;
         Fresh = Age != null && Age >= 0 && Age <= 30;
@@ -668,13 +701,15 @@ async function SampleMonitor() {
     SetProcessPID(PidRaw);
     if (Cached?.Latency != null && Fresh) {
         MonitorUnusable = false;
+        SetMonitorState('', 'live');
         ApplyMonitor(Cached);
         return;
     }
     if (!MonitorUnusable) {
         MonitorUnusable = true;
-        Log('Monitor', Cached ? 'Data.json unusable' : 'Data.json missing', 'Debug');
+        Log('Monitor', ParseError ? 'Data.json invalid' : (Cached ? 'Data.json unusable' : 'Data.json missing'), 'Debug');
     }
+    SetMonitorState(ParseError ? 'Read error' : '', ParseError ? 'error' : 'off');
     ApplyMonitor({ Latency: '—', Jitter: '—', Loss: '—' });
 }
 
@@ -2024,8 +2059,6 @@ function SetupEventListeners() {
 
 function InitLayout() {
     EnsureProcessOverlay();
-    RenderRows('MonitorRows', [['Latency', 'Latency'], ['Jitter', 'Jitter'], ['Loss', 'Loss']]);
-    RenderRows('EnvironmentRows', [...Environment, ['Root', 'Root'], ['Vendor', 'Vendor']]);
     RenderRows('MetadataRows', [...Metadata, ['MetadataVersion', 'Version']]);
     RenderPages();
     SyncPageAttributes();
