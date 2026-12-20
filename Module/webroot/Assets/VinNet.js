@@ -608,16 +608,43 @@ function EnsureProcessOverlay() {
     return Boolean(ProcessOverlayEl && ProcessStateEl && ProcessValue);
 }
 
+function SetText(Element, Text) {
+    if (Element.textContent !== Text) Element.textContent = Text;
+}
+
+function SetColor(Element, Color) {
+    if (Element.style.color !== Color) Element.style.color = Color;
+}
+
+function SetLabel(Element, Key) {
+    if (Element.dataset.i18n !== Key) Element.dataset.i18n = Key;
+    SetText(Element, T(Key));
+}
+
+function ClearLabel(Element) {
+    delete Element.dataset.i18n;
+    Element.textContent = '';
+}
+
+function TweenValue(Element, From, To, Unit, Next) {
+    const Start = performance.now();
+    cancelAnimationFrame(Element._tween || 0);
+    const Step = Now => {
+        const T = Math.min(1, (Now - Start) / 420);
+        const Ease = 1 - Math.pow(1 - T, 3);
+        Element.textContent = Math.round(From + (To - From) * Ease) + Unit;
+        Element._tween = T < 1 ? requestAnimationFrame(Step) : 0;
+        if (T >= 1) Element.textContent = Next;
+    };
+    Element._tween = requestAnimationFrame(Step);
+}
+
 function SetProcessPID(PID) {
     if (!EnsureProcessOverlay()) return;
-    const Next = PID || '—';
-    if (ProcessValue.textContent !== Next) ProcessValue.textContent = Next;
+    SetText(ProcessValue, PID || '—');
     const State = PID ? 'on' : 'off';
-    const LabelKey = PID ? 'Running' : 'Stopped';
     if (ProcessOverlayEl.dataset.state !== State) ProcessOverlayEl.dataset.state = State;
-    if (ProcessStateEl.dataset.i18n !== LabelKey) ProcessStateEl.dataset.i18n = LabelKey;
-    const Label = T(LabelKey);
-    if (ProcessStateEl.textContent !== Label) ProcessStateEl.textContent = Label;
+    SetLabel(ProcessStateEl, PID ? 'Running' : 'Stopped');
 }
 
 let LastMonitor = { Latency: null, Jitter: null, Loss: null };
@@ -627,16 +654,9 @@ function SetMonitorState(Key, State) {
     const Element = GetElement('MonitorState');
     if (!Element) return;
     if (Element.dataset.state !== State) Element.dataset.state = State;
-    const Hide = !Key;
-    Element.hidden = Hide;
-    if (Hide) {
-        delete Element.dataset.i18n;
-        Element.textContent = '';
-        return;
-    }
-    if (Element.dataset.i18n !== Key) Element.dataset.i18n = Key;
-    const Next = T(Key);
-    if (Element.textContent !== Next) Element.textContent = Next;
+    Element.hidden = !Key;
+    if (!Key) { ClearLabel(Element); return; }
+    SetLabel(Element, Key);
 }
 
 function SetMonitorValue(ID, Value, Color, StatusFn, Unit = ' ms') {
@@ -646,35 +666,22 @@ function SetMonitorValue(ID, Value, Color, StatusFn, Unit = ' ms') {
     const Empty = Value == null || Value === '—';
     const Next = Empty ? '—' : Value + Unit;
     const NextColor = Empty ? '' : Color(Value);
-    if (Element.style.color !== NextColor) Element.style.color = NextColor;
+    SetColor(Element, NextColor);
     if (StateEl) {
         StateEl.hidden = Empty;
         if (Empty) {
-            delete StateEl.dataset.i18n;
-            StateEl.textContent = '';
-            StateEl.style.color = '';
+            ClearLabel(StateEl);
+            SetColor(StateEl, '');
         } else {
-            const StatusKey = StatusFn(Value);
-            if (StateEl.dataset.i18n !== StatusKey) StateEl.dataset.i18n = StatusKey;
-            const StatusText = T(StatusKey);
-            if (StateEl.textContent !== StatusText) StateEl.textContent = StatusText;
-            if (StateEl.style.color !== NextColor) StateEl.style.color = NextColor;
+            SetLabel(StateEl, StatusFn(Value));
+            SetColor(StateEl, NextColor);
         }
     }
     if (Element.textContent === Next) return;
     const Prev = Number(Element.dataset.value);
     Element.dataset.value = Empty ? '' : String(Value);
     if (!Empty && Number.isFinite(Prev) && Prev !== Value) {
-        const Start = performance.now(), From = Prev, To = Value;
-        cancelAnimationFrame(Element._tween || 0);
-        const Step = Now => {
-            const T = Math.min(1, (Now - Start) / 420);
-            const Ease = 1 - Math.pow(1 - T, 3);
-            Element.textContent = Math.round(From + (To - From) * Ease) + Unit;
-            Element._tween = T < 1 ? requestAnimationFrame(Step) : 0;
-            if (T >= 1) Element.textContent = Next;
-        };
-        Element._tween = requestAnimationFrame(Step);
+        TweenValue(Element, Prev, Value, Unit, Next);
         return;
     }
     Element.style.opacity = '0.3';
@@ -830,6 +837,7 @@ let TweakQueue = Promise.resolve(), CurrentUnsupported = new Set(), BootStatus =
 const Preferences = new Map(), BootLiveState = new Map(), BootSettings = new Map();
 const RuntimeState = { profile: '', package: '', applied: '' };
 const SelectDevMaps = new Map(), SelectIfaces = new Map(), SelectChoices = new Map();
+const SelectDefaults = new Map();
 const SelectDirty = new Set(), SelectRefreshing = new Set(), PendingApplies = new Set();
 
 function ClassifyInterface(Name) {
@@ -882,11 +890,21 @@ function UpdateSelectDisplay(Select, Tweak, Value) {
         Item.classList.toggle('TweakSelectCurrent', Item.dataset.value === Value);
     }
     SyncSelectMenu(Select);
+    SyncCardActive(Select.closest('.Card'));
+}
+
+function SyncCardActive(Card) {
+    if (!Card) return;
+    const Active = [...Card.querySelectorAll('.TweakSelect')].some(Select => {
+        const Default = SelectDefaults.get(Select.dataset.tweakId);
+        return Default != null && Select.dataset.current !== Default;
+    });
+    Card.classList.toggle('TweakActive', Active);
 }
 
 function CloseSelectMenus() {
     for (const Select of document.querySelectorAll('.TweakSelect.TweakSelectOpen')) {
-        Select.classList.remove('TweakSelectOpen', 'TweakSelectUp');
+        Select.classList.remove('TweakSelectOpen');
         Select.querySelector('.TweakSelectMenu').hidden = true;
         Select.querySelector('.TweakSelectField').setAttribute('aria-expanded', 'false');
     }
@@ -966,8 +984,20 @@ async function CheckExec(Cmd) {
     catch { return exec(Cmd, false, 6000); }
 }
 
+async function LoadDeviceDefaults() {
+    SelectDefaults.clear();
+    try {
+        const Raw = await exec(`cat ${Core}/Baseline.state 2>/dev/null`, true, 5000);
+        for (const Line of String(Raw || '').split('\n')) {
+            const Parts = Line.split('|');
+            if (Parts.length >= 3 && Parts[1] === 'V' && Parts[2]) SelectDefaults.set(Parts[0], Parts[2]);
+        }
+    } catch (Err) { Log('Defaults', `baseline | ${Err || 'failed'}`); }
+}
+
 async function CheckTweaks() {
     const LiveState = new Map(), Unsupported = new Set(), SelectOptions = new Map();
+    await LoadDeviceDefaults();
     await Promise.all(Object.entries(Tweaks).map(async ([ID, Tweak]) => {
         if (!Tweak.CheckCommand) return;
         const Cmd = Tweak.CheckCommand;
@@ -978,6 +1008,10 @@ async function CheckTweaks() {
             LiveState.set(ID, Tweak.Type === 'select'
                 ? (Tweak.Plain ? { all: Text } : ParseSelectOutput(ID, Out))
                 : [].concat(Tweak.Expect).some(E => Text.split(/\s+/).includes(E)));
+            if (Tweak.Type === 'select' && !SelectDefaults.has(ID)) {
+                const Live = LiveState.get(ID)?.all;
+                if (Live) SelectDefaults.set(ID, Live);
+            }
         } catch (Err) {
             Unsupported.add(ID);
             Log(`Check:${ID}`, `cmd=${Cmd} | ${Err || 'unknown error'}`);
@@ -1098,7 +1132,7 @@ function RenderTweakCards(State) {
     const ReadDevMap = ID => (DisplayState.get(ID) && typeof DisplayState.get(ID) === 'object') ? DisplayState.get(ID) : {};
 
     Container.replaceChildren();
-    let LastCategory = null;
+    let LastCategory = null, CardIndex = 0;
     for (const [ID, Tweak] of Object.entries(Tweaks)) {
         if (Tweak.Parent) continue;
         if (Tweak.Category && Tweak.Category !== LastCategory) {
@@ -1111,7 +1145,10 @@ function RenderTweakCards(State) {
         }
         const Card = Template.content.cloneNode(true);
         const CardRoot = Card.querySelector('.Card');
-        if (CardRoot) CardRoot.dataset.tweakId = ID;
+        if (CardRoot) {
+            CardRoot.dataset.tweakId = ID;
+            CardRoot.style.setProperty('--i', CardIndex++);
+        }
         Card.querySelector('.TweakIcon use').setAttribute('href', '#' + Tweak.Icon);
         const Name = Card.querySelector('.TweakName'), Description = Card.querySelector('.TweakDescription');
         Name.dataset.i18n = Tweak.Label || ID;
@@ -1180,6 +1217,7 @@ function RenderTweakCards(State) {
         Input.dataset.tweakId = ID;
         Container.appendChild(Card);
     }
+    for (const Select of Container.querySelectorAll('.TweakSelect')) SyncCardActive(Select.closest('.Card'));
 }
 
 let TweaksRendered = false, TweaksLoading = null;
@@ -2027,8 +2065,7 @@ function SetupEventListeners() {
                 Field.setAttribute('aria-expanded', 'true');
                 const FieldRect = Field.getBoundingClientRect();
                 const SpaceBelow = innerHeight - FieldRect.bottom - document.getElementById('Navigation').offsetHeight - 8;
-                const SpaceAbove = FieldRect.top - 8;
-                Select.classList.toggle('TweakSelectUp', Menu.offsetHeight > SpaceBelow && SpaceAbove > SpaceBelow);
+                Menu.style.maxHeight = Math.max(120, Math.min(260, Math.floor(SpaceBelow))) + 'px';
             }
             return;
         }
