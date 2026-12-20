@@ -735,6 +735,16 @@ textarea {
     padding: 12px 8px 2px;
 }
 
+.Page.Active#PageTweaks .Card {
+    animation: TweakRise 0.4s var(--ease-smooth) backwards;
+    animation-delay: calc(min(var(--i, 0), 8) * 35ms);
+}
+
+@keyframes TweakRise {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: none; }
+}
+
 .Tweak {
     display: flex;
     flex-wrap: wrap;
@@ -757,6 +767,23 @@ textarea {
     background: var(--sec-c);
     fill: var(--on-sec-c);
     flex-shrink: 0;
+    transition: background-color 0.25s var(--ease-smooth), fill 0.25s var(--ease-smooth);
+}
+
+#PageTweaks .Card {
+    transition: border-color 0.25s var(--ease-smooth), background-color 0.25s var(--ease-smooth);
+}
+
+#PageTweaks .Card:has(.Switch input:checked),
+#PageTweaks .Card.TweakActive {
+    border-color: color-mix(in srgb, var(--pri) 42%, var(--divider));
+    background-color: color-mix(in srgb, var(--pri) 5%, var(--surf-c));
+}
+
+#PageTweaks .Card:has(.Switch input:checked) .TweakIcon,
+#PageTweaks .Card.TweakActive .TweakIcon {
+    background: var(--pri);
+    fill: var(--on-pri);
 }
 
 .TweakBody {
@@ -930,24 +957,10 @@ textarea {
     display: none;
 }
 
-.TweakSelect.TweakSelectUp .TweakSelectMenu {
-    top: auto;
-    bottom: calc(100% + 6px);
-    transform-origin: bottom;
-    animation-name: TweakSelectInUp;
-}
-
 @keyframes TweakSelectIn {
     from {
         opacity: 0;
         transform: scaleY(0.92) translateY(-4px);
-    }
-}
-
-@keyframes TweakSelectInUp {
-    from {
-        opacity: 0;
-        transform: scaleY(0.92) translateY(4px);
     }
 }
 
