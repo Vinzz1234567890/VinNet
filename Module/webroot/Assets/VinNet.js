@@ -632,9 +632,9 @@ function TweenValue(Element, From, To, Unit, Next) {
     const Step = Now => {
         const T = Math.min(1, (Now - Start) / 420);
         const Ease = 1 - Math.pow(1 - T, 3);
-        Element.textContent = Math.round(From + (To - From) * Ease) + Unit;
+        SetText(Element, Math.round(From + (To - From) * Ease) + Unit);
         Element._tween = T < 1 ? requestAnimationFrame(Step) : 0;
-        if (T >= 1) Element.textContent = Next;
+        if (T >= 1) SetText(Element, Next);
     };
     Element._tween = requestAnimationFrame(Step);
 }
