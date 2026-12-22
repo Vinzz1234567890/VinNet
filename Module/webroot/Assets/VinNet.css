@@ -563,6 +563,7 @@ textarea {
     line-height: 1.15;
     letter-spacing: -0.3px;
     font-variant-numeric: tabular-nums;
+    transition: color 0.3s var(--ease-smooth);
 }
 
 .MetricValuePrimary {
@@ -579,6 +580,7 @@ textarea {
     font-weight: 600;
     line-height: 1.2;
     color: var(--on-surf-var);
+    transition: color 0.3s var(--ease-smooth);
 }
 
 .MonitorGrid {
