@@ -1132,7 +1132,7 @@ function RenderTweakCards(State) {
     const ReadDevMap = ID => (DisplayState.get(ID) && typeof DisplayState.get(ID) === 'object') ? DisplayState.get(ID) : {};
 
     Container.replaceChildren();
-    let LastCategory = null, CardIndex = 0;
+    let LastCategory = null;
     for (const [ID, Tweak] of Object.entries(Tweaks)) {
         if (Tweak.Parent) continue;
         if (Tweak.Category && Tweak.Category !== LastCategory) {
@@ -1145,10 +1145,7 @@ function RenderTweakCards(State) {
         }
         const Card = Template.content.cloneNode(true);
         const CardRoot = Card.querySelector('.Card');
-        if (CardRoot) {
-            CardRoot.dataset.tweakId = ID;
-            CardRoot.style.setProperty('--i', CardIndex++);
-        }
+        if (CardRoot) CardRoot.dataset.tweakId = ID;
         Card.querySelector('.TweakIcon use').setAttribute('href', '#' + Tweak.Icon);
         const Name = Card.querySelector('.TweakName'), Description = Card.querySelector('.TweakDescription');
         Name.dataset.i18n = Tweak.Label || ID;
@@ -1337,25 +1334,36 @@ const UpdateLogBufferDisplay = Size => UpdateSettingSelect('SettingLogBuffer', S
 const UpdateThemeDisplay = Name => UpdateSettingSelect('SettingTheme', Name);
 const UpdateLanguageDisplay = Name => UpdateSettingSelect('SettingLanguage', Name, LanguageLabel(Name));
 
-async function ApplyLogLevel(Level) {
-    const Field = document.querySelector('#SettingLogLevel .TweakSelectField'), Previous = LogLevel;
+async function RunSettingChange(SelectID, Tag, Value, Apply, Revert, Done) {
+    const Field = document.querySelector(`#${SelectID} .TweakSelectField`);
     Field.disabled = true;
+    try {
+        await Apply();
+    } catch (Err) {
+        Log(Tag, `${Value} | ${Err || 'save failed'}`);
+        if (Revert) Revert();
+        Toast(T('Unable to save setting'));
+    } finally {
+        Done ? Done() : (Field.disabled = false);
+        Field.focus();
+    }
+}
+
+async function ApplyLogLevel(Level) {
+    const Previous = LogLevel;
     LogLevel = Level;
     UpdateLogLevelDisplay(Level);
     SyncLogBufferState();
-    try {
-        await exec(`sh ${Service} log_level ${Level}`);
-        Toast(`${T('Log Level')} > ${Level}`);
-    } catch (Err) {
-        LogLevel = Previous;
-        UpdateLogLevelDisplay(Previous);
-        SyncLogBufferState();
-        Log('LogLevel', `${Level} | ${Err || 'save failed'}`);
-        Toast(T('Unable to save setting'));
-    } finally {
-        Field.disabled = false;
-        Field.focus();
-    }
+    await RunSettingChange('SettingLogLevel', 'LogLevel', Level,
+        async () => {
+            await exec(`sh ${Service} log_level ${Level}`);
+            Toast(`${T('Log Level')} > ${Level}`);
+        },
+        () => {
+            LogLevel = Previous;
+            UpdateLogLevelDisplay(Previous);
+            SyncLogBufferState();
+        });
 }
 
 function SyncLogBufferState() {
@@ -1374,25 +1382,21 @@ try {
 const ApplyTheme = Name => { document.documentElement.dataset.theme = Name; };
 
 async function ApplyThemeSetting(Name) {
-    const Field = document.querySelector('#SettingTheme .TweakSelectField'), Previous = Theme;
-    Field.disabled = true;
+    const Previous = Theme;
     Theme = Name;
     ApplyTheme(Name);
     UpdateThemeDisplay(Name);
-    try {
-        await exec(`sh ${Service} theme ${Name}`);
-        try { localStorage.setItem('VinNet_Theme', Name); } catch { }
-        Toast(`${T('Theme')} > ${Name}`);
-    } catch (Err) {
-        Log('Theme', `${Name} | ${Err || 'save failed'}`);
-        Theme = Previous;
-        ApplyTheme(Previous);
-        UpdateThemeDisplay(Previous);
-        Toast(T('Unable to save setting'));
-    } finally {
-        Field.disabled = false;
-        Field.focus();
-    }
+    await RunSettingChange('SettingTheme', 'Theme', Name,
+        async () => {
+            await exec(`sh ${Service} theme ${Name}`);
+            try { localStorage.setItem('VinNet_Theme', Name); } catch { }
+            Toast(`${T('Theme')} > ${Name}`);
+        },
+        () => {
+            Theme = Previous;
+            ApplyTheme(Previous);
+            UpdateThemeDisplay(Previous);
+        });
 }
 
 function FillSelectMenu(Select, Values, Label = Value => Value) {
@@ -1415,27 +1419,20 @@ function RelocalizeTweakSelects() {
 }
 
 async function ApplyLanguageSetting(Name) {
-    const Field = document.querySelector('#SettingLanguage .TweakSelectField');
-    Field.disabled = true;
-    try {
-        if (!await LoadStrings(Name)) throw new Error(`strings unavailable | ${Name}`);
-        await exec(`sh ${Service} language ${Name}`);
-        SetLanguage(Name);
-        try { localStorage.setItem('VinNet_Language', Name); } catch { }
-        ApplyStaticText();
-        UpdateLanguageDisplay(Name);
-        UpdateHeader(Page[CurrentPageID]);
-        RefreshWarnings();
-        RelocalizeTweakSelects();
-        RelocalizeAppRows();
-        Toast(`${T('Language')} > ${LanguageLabel(Name)}`);
-    } catch (Err) {
-        Log('Language', `${Name} | ${Err || 'save failed'}`);
-        Toast(T('Unable to save setting'));
-    } finally {
-        Field.disabled = false;
-        Field.focus();
-    }
+    await RunSettingChange('SettingLanguage', 'Language', Name,
+        async () => {
+            if (!await LoadStrings(Name)) throw new Error(`strings unavailable | ${Name}`);
+            await exec(`sh ${Service} language ${Name}`);
+            SetLanguage(Name);
+            try { localStorage.setItem('VinNet_Language', Name); } catch { }
+            ApplyStaticText();
+            UpdateLanguageDisplay(Name);
+            UpdateHeader(Page[CurrentPageID]);
+            RefreshWarnings();
+            RelocalizeTweakSelects();
+            RelocalizeAppRows();
+            Toast(`${T('Language')} > ${LanguageLabel(Name)}`);
+        });
 }
 
 async function LoadLanguage() {
@@ -1455,22 +1452,19 @@ async function LoadLanguage() {
 }
 
 async function ApplyLogBuffer(Size) {
-    const Field = document.querySelector('#SettingLogBuffer .TweakSelectField'), Previous = LogBuffer;
-    Field.disabled = true;
+    const Previous = LogBuffer;
     LogBuffer = Size;
     UpdateLogBufferDisplay(Size);
-    try {
-        await exec(`sh ${Service} log_buffer ${Size}`);
-        Toast(`${T('Log Buffer')} > ${Size}`);
-    } catch (Err) {
-        Log('LogBuffer', `${Size} | ${Err || 'save failed'}`);
-        LogBuffer = Previous;
-        UpdateLogBufferDisplay(Previous);
-        Toast(T('Unable to save setting'));
-    } finally {
-        SyncLogBufferState();
-        Field.focus();
-    }
+    await RunSettingChange('SettingLogBuffer', 'LogBuffer', Size,
+        async () => {
+            await exec(`sh ${Service} log_buffer ${Size}`);
+            Toast(`${T('Log Buffer')} > ${Size}`);
+        },
+        () => {
+            LogBuffer = Previous;
+            UpdateLogBufferDisplay(Previous);
+        },
+        SyncLogBufferState);
 }
 
 const SettingHandlers = {
@@ -1590,6 +1584,41 @@ function RenderLinks() {
     }
 }
 
+const Contributors = [
+    {
+        Label: 'Developer', Href: 'https://github.com/Vinzz1234567890', Text: 'Vinzz',
+        Avatar: 'https://avatars.githubusercontent.com/Vinzz1234567890?v=4&s=72', Alt: 'Vinzz Avatar',
+    },
+];
+
+function RenderContributors() {
+    const Container = document.getElementById('ContributorRows'), Template = document.getElementById('LinkRowTemplate');
+    if (!Container || !Template) return;
+    Container.replaceChildren();
+    for (const Person of Contributors) {
+        const Row = Template.content.cloneNode(true);
+        const RowLabel = Row.querySelector('.IndexRowlabel');
+        RowLabel.dataset.i18n = Person.Label;
+        RowLabel.textContent = T(Person.Label);
+        const Anchor = Row.querySelector('.chip');
+        Anchor.href = Person.Href;
+        const Avatar = document.createElement('img');
+        Avatar.className = 'chip-avatar';
+        Avatar.src = Person.Avatar;
+        Avatar.alt = Person.Alt;
+        Avatar.width = 18;
+        Avatar.height = 18;
+        Avatar.loading = 'lazy';
+        Avatar.decoding = 'async';
+        Avatar.setAttribute('fetchpriority', 'low');
+        Avatar.draggable = false;
+        Avatar.addEventListener('error', () => { Avatar.style.visibility = 'hidden'; }, { once: true });
+        Anchor.querySelector('svg').replaceWith(Avatar);
+        Row.querySelector('.ir-link-label').textContent = Person.Text;
+        Container.appendChild(Row);
+    }
+}
+
 const IndexRowTemplate = document.getElementById('IndexRowTemplate');
 function RenderRows(ContainerID, Rows) {
     const Container = document.getElementById(ContainerID);
@@ -1599,6 +1628,7 @@ function RenderRows(ContainerID, Rows) {
         RowLabel.dataset.i18n = Label;
         RowLabel.textContent = T(Label);
         Row.querySelector('.IndexRowValue').id = ID;
+        if (ID === 'MetadataDescription') Row.querySelector('.IndexRow').classList.add('IndexRowBlock');
         Container.appendChild(Row);
     }
 }
@@ -2144,7 +2174,7 @@ async function Load() {
     await LoadBootState();
     await LoadLanguage();
     const Results = await Promise.allSettled([
-        LoadTheme(), EnsureDaemon(), RenderLinks(), RenderTweaks(), LoadSettings(),
+        LoadTheme(), EnsureDaemon(), RenderLinks(), RenderContributors(), RenderTweaks(), LoadSettings(),
         DecodeImage(document.querySelector('#PageDashboard .Banner')), Sleep(300),
     ]);
     for (const Result of Results) {
