@@ -484,6 +484,18 @@ textarea {
     overflow-wrap: anywhere;
 }
 
+.IndexRow.IndexRowBlock {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+}
+
+.IndexRow.IndexRowBlock .IndexRowValue {
+    text-align: left;
+    font-weight: 500;
+    line-height: 1.45;
+}
+
 #Latency,
 #Jitter,
 #Loss {
@@ -575,21 +587,35 @@ textarea {
     padding-top: 14px;
 }
 
-.Page.Active .BannerWrap,
-.Page.Active .MonitorCard,
-.Page.Active .EnvSection {
-    animation: DashRise 0.5s var(--ease-smooth) both;
+.Page.Active > * {
+    animation: PageRise 0.5s var(--ease-smooth) backwards;
 }
 
-.Page.Active .MonitorCard {
+.Page.Active > *:nth-child(2) { animation-delay: 50ms; }
+.Page.Active > *:nth-child(3) { animation-delay: 100ms; }
+.Page.Active > *:nth-child(4) { animation-delay: 150ms; }
+.Page.Active > *:nth-child(5) { animation-delay: 200ms; }
+.Page.Active > *:nth-child(6) { animation-delay: 250ms; }
+.Page.Active > *:nth-child(7) { animation-delay: 300ms; }
+.Page.Active > *:nth-child(n+8) { animation-delay: 350ms; }
+
+.Page.Active#PageProfiles > .Card {
+    animation: none;
+}
+
+.Page.Active#PageProfiles .Card > * {
+    animation: PageRise 0.5s var(--ease-smooth) backwards;
+}
+
+.Page.Active#PageProfiles .Card > *:nth-child(2) {
     animation-delay: 50ms;
 }
 
-.Page.Active .EnvSection {
+.Page.Active#PageProfiles .Card > *:nth-child(3) {
     animation-delay: 100ms;
 }
 
-@keyframes DashRise {
+@keyframes PageRise {
     from {
         opacity: 0;
         transform: translateY(14px);
@@ -735,16 +761,6 @@ textarea {
     padding: 12px 8px 2px;
 }
 
-.Page.Active#PageTweaks .Card {
-    animation: TweakRise 0.4s var(--ease-smooth) backwards;
-    animation-delay: calc(min(var(--i, 0), 8) * 35ms);
-}
-
-@keyframes TweakRise {
-    from { opacity: 0; transform: translateY(10px); }
-    to { opacity: 1; transform: none; }
-}
-
 .Tweak {
     display: flex;
     flex-wrap: wrap;
@@ -757,6 +773,22 @@ textarea {
 
 #PageSettings .Tweak {
     align-items: center;
+}
+
+#PageSettings .TweakSelect {
+    width: auto;
+    margin-left: auto;
+}
+
+#PageSettings .TweakSelectField {
+    padding: 9px 12px;
+    border-radius: 12px;
+}
+
+#PageSettings .TweakSelectMenu {
+    left: auto;
+    right: 0;
+    min-width: 168px;
 }
 
 .TweakIcon {
