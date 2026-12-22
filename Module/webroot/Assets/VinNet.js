@@ -1784,12 +1784,11 @@ function CreateAppRow(App) {
     if (Group) Group.setAttribute('aria-label', App.Label);
     if (Group && !App.Settable) {
         Group.hidden = true;
-        const Note = Row.querySelector('.AppProfileNote');
-        if (Note) {
-            Note.hidden = false;
-            Note.dataset.i18n = 'Unsupported';
-            Note.textContent = T('Unsupported');
-        }
+        const Note = document.createElement('span');
+        Note.className = 'AppProfileNote';
+        Note.dataset.i18n = 'Unsupported';
+        Note.textContent = T('Unsupported');
+        Group.after(Note);
     }
     return Row;
 }
@@ -1797,7 +1796,6 @@ function CreateAppRow(App) {
 function RenderApps() {
     const Container = document.getElementById('AppList');
     if (!Container || !AppRowTemplate) return;
-    Container.setAttribute('aria-busy', Profiles.Busy ? 'true' : 'false');
     const Token = ++AppRenderToken;
     const Query = Profiles.Query.trim().toLowerCase(), ShowSystem = Profiles.Filter === 'system';
     const ClearBtn = document.getElementById('AppSearchClear');
@@ -1826,8 +1824,6 @@ function RenderApps() {
     if (!Visible.length) {
         const Empty = document.createElement('div');
         Empty.className = 'AppEmpty';
-        Empty.setAttribute('role', 'status');
-        Empty.setAttribute('aria-live', 'polite');
         const Key = Profiles.Busy ? 'Loading applications…' : (Profiles.Apps.length ? 'No apps found' : 'Application list unavailable');
         Empty.dataset.i18n = Key;
         Empty.textContent = T(Key);
@@ -1853,7 +1849,6 @@ function RenderApps() {
         if (Truncated) {
             const More = document.createElement('div');
             More.className = 'AppEmpty';
-            More.setAttribute('role', 'status');
             More.dataset.i18n = 'Refine the search to see more';
             More.textContent = T('Refine the search to see more');
             Container.appendChild(More);
