@@ -613,7 +613,9 @@ function SetText(Element, Text) {
 }
 
 function SetColor(Element, Color) {
-    if (Element.style.color !== Color) Element.style.color = Color;
+    if (Element._color === Color) return;
+    Element._color = Color;
+    Element.style.color = Color;
 }
 
 function SetLabel(Element, Key) {
