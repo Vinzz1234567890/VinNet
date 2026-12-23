@@ -27,7 +27,6 @@
     'Latency': 'Latensi',
     'Jitter': 'Fluktuasi',
     'Loss': 'Kehilangan',
-    'Measuring…': 'Mengukur…',
     'Checking…': 'Memeriksa…',
     'Read error': 'Gagal membaca',
     'Running': 'Berjalan',
