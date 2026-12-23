@@ -523,10 +523,6 @@ textarea {
     flex-shrink: 0;
 }
 
-.MonitorState[data-state="live"] {
-    color: var(--Good);
-}
-
 .MonitorState[data-state="off"],
 .MonitorState[data-state="error"] {
     color: var(--Bad);
@@ -563,7 +559,7 @@ textarea {
     line-height: 1.15;
     letter-spacing: -0.3px;
     font-variant-numeric: tabular-nums;
-    transition: color 0.3s var(--ease-smooth);
+    transition: color 0.3s var(--ease-smooth), opacity 0.2s var(--ease-smooth);
 }
 
 .MetricValuePrimary {
