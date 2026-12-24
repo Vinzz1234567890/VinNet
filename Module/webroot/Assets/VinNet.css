@@ -333,7 +333,7 @@ textarea {
 .BannerWrap {
     position: relative;
     width: 100%;
-    aspect-ratio: 508 / 152;
+    aspect-ratio: 2 / 1;
     border-radius: 28px;
     overflow: hidden;
     flex-shrink: 0;
