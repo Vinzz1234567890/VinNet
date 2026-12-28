@@ -714,6 +714,7 @@ const Tweaks = {
             fq: { Label: 'fq' }, sfq: { Label: 'sfq' }, codel: { Label: 'codel' },
             pie: { Label: 'pie' }, fq_pie: { Label: 'fq_pie' }, hhf: { Label: 'hhf' }, sfb: { Label: 'sfb' },
         },
+        ProbeCommand: `sh ${Service} probe-qdisc`,
         CheckCommand: `sh ${Service} check QDISC`,
     },
     'Wi-Fi Force Low Latency Mode': {
@@ -763,6 +764,17 @@ const Tweaks = {
         Description: 'Stops TCP from resetting after idle, so speed recovers right away.',
         CheckCommand: `sh ${Service} check 'TCP Slow Start After Idle'`, Expect: '0', ONLabel: 'Disabled', OFFLabel: 'Enabled',
     },
+    'TCP Congestion Control': {
+        Label: 'Change TCP Congestion Control', Icon: 'TCPCongestionControl', Category: 'Multitasking',
+        Description: 'Selects the kernel algorithm that controls TCP send rate and responds to packet loss or delay.',
+        Type: 'select',
+        Options: {
+            bbr: { Label: 'bbr' }, bbr3: { Label: 'bbr3' }, westwood: { Label: 'westwood' }, cubic: { Label: 'cubic' },
+            bbr2: { Label: 'bbr2' }, illinois: { Label: 'illinois' }, veno: { Label: 'veno' }, bbrplus: { Label: 'bbrplus' },
+        },
+        ProbeCommand: `sh ${Service} probe-tcp-cc`,
+        CheckCommand: `sh ${Service} check 'TCP Congestion Control'`,
+    },
 };
 
 let TweakQueue = Promise.resolve(), CurrentUnsupported = new Set(), BootStatus = null;
@@ -799,13 +811,15 @@ function RenderInterfaceChip(Target, Name, IconName) {
     return Chip;
 }
 
-let QdiscProbe = null;
-async function ProbeSelect(Tweak) {
+const SelectProbes = new Map();
+async function ProbeSelect(ID, Tweak) {
     const Keys = Object.keys(Tweak.Options);
     try {
-        QdiscProbe ??= await CheckExec(`sh ${Service} probe-qdisc`);
-        const Accepted = new Set(QdiscProbe.split('\n').map(S => S.trim()).filter(Boolean));
-        return Accepted.size ? Keys.filter(K => K === 'pfifo_fast' || Accepted.has(K)) : [];
+        if (!SelectProbes.has(ID)) {
+            SelectProbes.set(ID, await CheckExec(Tweak.ProbeCommand));
+        }
+        const Accepted = new Set(String(SelectProbes.get(ID) || '').split(/\s+/).filter(Boolean));
+        return Accepted.size ? Keys.filter(K => Accepted.has(K)) : [];
     } catch (Err) {
         Log('Probe', `${Tweak.Label || 'select'} | ${Err || 'failed'}`);
         return [];
@@ -883,7 +897,7 @@ async function RefreshSelect(ID) {
     SelectRefreshing.add(ID);
     try {
         const Tweak = Tweaks[ID];
-        const LiveMap = Tweak.Plain
+        const LiveMap = !Tweak.HasInterfaces
             ? { all: (await exec(Tweak.CheckCommand)).trim() }
             : ParseSelectOutput(ID, await exec(Tweak.CheckCommand));
         const DevMap = MergeSelectPrefs(ID, Tweak, LiveMap);
@@ -938,7 +952,7 @@ async function CheckTweaks() {
             if (!Out) { Unsupported.add(ID); Log(`Check:${ID}`, `no output | cmd=${Cmd}`); return; }
             const Text = String(Out).trim();
             LiveState.set(ID, Tweak.Type === 'select'
-                ? (Tweak.Plain ? { all: Text } : ParseSelectOutput(ID, Out))
+                ? (!Tweak.HasInterfaces ? { all: Text } : ParseSelectOutput(ID, Out))
                 : [].concat(Tweak.Expect).some(E => Text.split(/\s+/).includes(E)));
             if (Tweak.Type === 'select' && !SelectDefaults.has(ID)) {
                 const Live = LiveState.get(ID)?.all;
@@ -952,7 +966,7 @@ async function CheckTweaks() {
         if (Tweak.Type === 'select') {
             if (Tweak.Plain) return;
             try {
-                const Choices = await ProbeSelect(Tweak);
+                const Choices = await ProbeSelect(ID, Tweak);
                 if (!Choices.length) throw new Error('no supported value');
                 if (Tweak.HasInterfaces && !(SelectIfaces.get(ID) || []).length) throw new Error('no eligible interface');
                 SelectOptions.set(ID, Choices);
@@ -1173,7 +1187,7 @@ async function ApplyTweak(ID, Payload, Target = 'all') {
     PendingApplies.add(ID);
 
     const Value = IsSelect ? Payload : (Payload ? 'ON' : 'OFF');
-    const PerInterface = IsSelect && !Tweak.Plain && Target !== 'all';
+    const PerInterface = IsSelect && Tweak.HasInterfaces && Target !== 'all';
     const PreviousPreferences = new Map([...Preferences].filter(([Key]) => Key === ID || Key.startsWith(ID + ':')));
     let PrevDevMap = null;
     if (IsSelect) {
@@ -1201,7 +1215,7 @@ async function ApplyTweak(ID, Payload, Target = 'all') {
     }
     BootLiveState.delete(ID);
     if (Tweak.ONCommand) Log('Apply', `${ID} : ${Payload ? 'ON' : 'OFF'}`, 'Info');
-    const Scope = IsSelect && !Tweak.Plain ? ` (${Target === 'all' ? T('All') : Target})` : '';
+    const Scope = IsSelect && Tweak.HasInterfaces ? ` (${Target === 'all' ? T('All') : Target})` : '';
     Toast(`${T(Tweak.Label || ID)}${Scope} > ${IsSelect ? Tweak.Options[Payload].Label : T(Payload ? Tweak.ONLabel : Tweak.OFFLabel)}`);
 
     TweakQueue = TweakQueue.then(async () => {
@@ -1832,6 +1846,11 @@ async function LoadBootState() {
                 continue;
             }
             if (Line.startsWith('QDISC:')) { QdiscLines.push(Line.slice(6)); continue; }
+            if (Line.startsWith('TCPCC:')) {
+                const List = Line.slice(6).trim();
+                if (List) SelectProbes.set('TCP Congestion Control', List);
+                continue;
+            }
             const At = Line.indexOf('=');
             if (At < 0) continue;
             const Key = Line.slice(0, At).trim(), Value = Line.slice(At + 1).trim();
