@@ -96,4 +96,6 @@
     'Raises the kernel packet budget so networking keeps up during heavy multitasking.': 'Menaikkan anggaran paket kernel agar jaringan tetap lancar saat multitasking berat.',
     'Disable TCP Slow Start After Idle': 'Nonaktifkan TCP Slow Start After Idle',
     'Stops TCP from resetting after idle, so speed recovers right away.': 'Mencegah TCP mengulang dari awal setelah idle, jadi kecepatan langsung pulih.',
+    'Change TCP Congestion Control': 'Ubah TCP Congestion Control',
+    'Selects the kernel algorithm that controls TCP send rate and responds to packet loss or delay.': 'Memilih algoritma kernel untuk mengatur laju kirim TCP dan merespons packet loss atau jeda.',
 };
