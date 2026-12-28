@@ -1646,11 +1646,23 @@ fn apply_tweak(store: &Store, id: &str, value: &str, target: &str) -> Result<(),
     }
 }
 
+fn is_safe_disc(disc: &str) -> bool {
+    !disc.is_empty() && disc.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
 fn restore_prior(store: &Store, id: &str, prior: &Prior) -> Result<(), String> {
     match prior {
         Prior::Qdisc(list) => {
             for (iface, disc) in list {
-                if real_disc(disc) && apply_qdisc(store, disc, iface).is_err() {
+                if !real_disc(disc) {
+                    continue;
+                }
+                let ok = if qdisc_spec(store, disc, iface).is_some() {
+                    apply_qdisc(store, disc, iface).is_ok()
+                } else {
+                    is_safe_disc(disc) && qdisc_apply_interface(iface, disc).is_ok()
+                };
+                if !ok {
                     return Err(format!("restore {disc} on {iface} failed"));
                 }
             }
@@ -1693,20 +1705,70 @@ fn has_baseline_id(text: &str, id: &str) -> bool {
     })
 }
 
-fn record_baseline(store: &Store, id: &str, prior: &Prior) {
+fn kernel_fingerprint() -> String {
+    fs::read_to_string("/proc/version")
+        .map(|text| text.trim().to_string())
+        .unwrap_or_default()
+}
+
+fn baseline_matches(text: &str, kernel: &str) -> bool {
+    !kernel.is_empty()
+        && text
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix("KERNEL|"))
+            .is_some_and(|saved| saved == kernel)
+}
+
+fn ensure_baseline_current(store: &Store) -> String {
     let path = baseline_path(store);
-    if fs::read_to_string(&path).is_ok_and(|t| has_baseline_id(&t, id)) {
+    let kernel = kernel_fingerprint();
+    if let Ok(text) = fs::read_to_string(&path) {
+        if kernel.is_empty() || baseline_matches(&text, &kernel) {
+            return text;
+        }
+        let _ = fs::remove_file(&path);
+        store.log("Info", "baseline cleared | kernel changed");
+    }
+    String::new()
+}
+
+fn record_baseline_with(store: &Store, id: &str, prior: &Prior, kernel: &str) {
+    let path = baseline_path(store);
+    let mut text = fs::read_to_string(&path).unwrap_or_default();
+    if !text.is_empty() && !kernel.is_empty() && !baseline_matches(&text, kernel) {
+        let _ = fs::remove_file(&path);
+        text.clear();
+    }
+    if has_baseline_id(&text, id) {
         return;
     }
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
+        if text.is_empty() && !kernel.is_empty() {
+            let _ = writeln!(file, "KERNEL|{kernel}");
+        }
         let _ = writeln!(file, "{id}|{}", prior.encode());
     }
 }
 
+fn record_baseline(store: &Store, id: &str, prior: &Prior) {
+    record_baseline_with(store, id, prior, &kernel_fingerprint());
+}
+
+fn baseline_prior(store: &Store, id: &str) -> Option<Prior> {
+    let text = ensure_baseline_current(store);
+    let prefix = format!("{id}|");
+    text.lines()
+        .find_map(|line| line.strip_prefix(&prefix))
+        .and_then(Prior::decode)
+}
+
 fn baseline_show(store: &Store) {
-    match fs::read_to_string(baseline_path(store)) {
-        Ok(t) => print!("{t}"),
-        Err(_) => println!("EMPTY"),
+    let text = ensure_baseline_current(store);
+    if text.is_empty() {
+        println!("EMPTY");
+    } else {
+        print!("{text}");
     }
 }
 
@@ -2369,7 +2431,8 @@ impl Engine {
     fn apply_class(&mut self, profile: &str) -> usize {
         let mut applied = 0;
         let baseline_file_path = baseline_path(&self.store);
-        let mut baseline_text = fs::read_to_string(&baseline_file_path).unwrap_or_default();
+        let kernel = kernel_fingerprint();
+        let mut baseline_text = ensure_baseline_current(&self.store);
         let mut baseline_file: Option<File> = None;
         for tweak in TWEAKS {
             if tweak.class.as_str() != profile {
@@ -2401,6 +2464,10 @@ impl Engine {
                         .ok()
                 });
                 if let Some(file) = baseline_file.as_mut() {
+                    if baseline_text.is_empty() && !kernel.is_empty() {
+                        let _ = writeln!(file, "KERNEL|{kernel}");
+                        let _ = writeln!(baseline_text, "KERNEL|{kernel}");
+                    }
                     let _ = writeln!(file, "{}|{}", tweak.id, prior.encode());
                 }
                 let _ = writeln!(baseline_text, "{}|{}", tweak.id, prior.encode());
@@ -3103,6 +3170,9 @@ fn cmd_save(store: &Store, args: &[String]) {
     let active = load_runtime(store).profile.unwrap_or_default();
     let class = find_tweak(id).map_or("", |t| t.class.as_str());
     if !active.is_empty() && active == class {
+        if let Some(prior) = capture_prior(id) {
+            record_baseline(store, id, &prior);
+        }
         if let Err(error) = apply_tweak(store, id, value, target) {
             store.log(
                 "Error",
@@ -3148,6 +3218,9 @@ fn cmd_apply(store: &Store, args: &[String]) {
     } else {
         format!("Pref:{id}")
     };
+    if let Some(prior) = capture_prior(id) {
+        record_baseline(store, id, &prior);
+    }
     if !save_pref_key(store, &key, value) {
         println!("FAIL:save");
         std::process::exit(1);
@@ -3174,7 +3247,101 @@ fn cmd_apply(store: &Store, args: &[String]) {
     println!("OK");
 }
 
+fn cmd_reset(store: &Store, args: &[String]) {
+    let Some(id) = args.first() else {
+        println!("FAIL:invalid request");
+        std::process::exit(1);
+    };
+    let Some(tweak) = find_tweak(id) else {
+        println!("FAIL:invalid request");
+        std::process::exit(1);
+    };
+    let target = args.get(1).map_or("all", String::as_str);
+    let _lock = store.lock();
+    let mut runtime = load_runtime(store);
+    let active = runtime.profile.as_deref() == Some(tweak.class.as_str());
+    let direct_qdisc = id == "QDISC" && target != "all";
+    if active || direct_qdisc {
+        let base = runtime
+            .applied
+            .iter()
+            .find(|entry| entry.id == *id)
+            .map(|entry| entry.prior.clone())
+            .or_else(|| baseline_prior(store, id));
+        if let Some(prior) = base {
+            let scoped = match (prior, direct_qdisc) {
+                (Prior::Qdisc(list), true) => {
+                    let one: Vec<(String, String)> =
+                        list.into_iter().filter(|(i, _)| i == target).collect();
+                    (!one.is_empty()).then_some(Prior::Qdisc(one))
+                }
+                (other, _) => Some(other),
+            };
+            if let Some(target_prior) = scoped
+                && let Err(error) = restore_prior(store, id, &target_prior)
+            {
+                store.log("Error", &format!("{id} | reset failed: {error}"));
+                println!("FAIL:{error}");
+                std::process::exit(1);
+            }
+            if active {
+                if direct_qdisc {
+                    runtime.applied.retain_mut(|entry| {
+                        if entry.id != *id {
+                            return true;
+                        }
+                        if let Prior::Qdisc(list) = &mut entry.prior {
+                            list.retain(|(i, _)| i != target);
+                            return !list.is_empty();
+                        }
+                        true
+                    });
+                } else {
+                    runtime.applied.retain(|entry| entry.id != *id);
+                }
+                save_runtime(store, &runtime);
+            }
+        } else {
+            store.log("Debug", &format!("{id} | reset without baseline"));
+        }
+    }
+
+    let mut map = store.read_map_raw(PREF_FILE);
+    if id == "QDISC" && target == "all" {
+        map.retain(|k, _| {
+            k != "Pref:QDISC"
+                && k != "QDISC"
+                && !k.starts_with("Pref:QDISC:")
+                && !k.starts_with("QDISC:")
+        });
+    } else if id == "QDISC" {
+        let global = map
+            .remove("Pref:QDISC")
+            .or_else(|| map.remove("QDISC"));
+        if let Some(value) = global {
+            for (iface, _) in qdisc_list() {
+                if iface != target {
+                    map.entry(format!("Pref:QDISC:{iface}"))
+                        .or_insert_with(|| value.clone());
+                }
+            }
+        }
+        map.remove(&format!("Pref:QDISC:{target}"));
+        map.remove(&format!("QDISC:{target}"));
+    } else {
+        map.remove(&format!("Pref:{id}"));
+        map.remove(id.as_str());
+    }
+    if !store.write_map(PREF_FILE, &map) {
+        println!("FAIL:save");
+        std::process::exit(1);
+    }
+    store.log("Info", &format!("{id} | reset ({target})"));
+    println!("OK");
+}
+
 fn cmd_boot_state(store: &Store) {
+    let _ = ensure_baseline_current(store);
     let status = daemon_pid(store).map(|p| p.to_string()).unwrap_or_else(|| {
         start_daemon(store);
         daemon_pid(store).map_or_else(|| "STOPPED".to_string(), |p| p.to_string())
@@ -3367,6 +3534,7 @@ fn cmd_boot(store: &Store) {
     }
     start_daemon(store);
     thread::sleep(Duration::from_secs(3));
+    let _ = ensure_baseline_current(store);
     diagnose(store);
     write_data_head(store);
 }
@@ -3380,7 +3548,7 @@ fn usage() {
     println!("  tweaks | foreground | state | revert | baseline | daemon-log [lines]");
     println!("  check <id> | probe-qdisc | probe-tcp-cc | uplink <mbps>");
     println!("  log_level | log_buffer | theme | language [value]");
-    println!("  save <id> <value> [target] | apply <id> <value> [target]");
+    println!("  save <id> <value> [target] | apply <id> <value> [target] | reset <id> [target]");
     println!("  log <level> <tag>: <message> ... | export_log | toast <message>");
 }
 
@@ -3411,6 +3579,7 @@ fn main() {
         Some("export_log") => cmd_export_log(&store),
         Some("save") => cmd_save(&store, &args[1..]),
         Some("apply") => cmd_apply(&store, &args[1..]),
+        Some("reset") => cmd_reset(&store, &args[1..]),
         Some("toast") if args.len() >= 2 => {
             probe_overlay_ready();
             quiet_overlay_notification();
@@ -3538,6 +3707,64 @@ mod tests {
             vec!["reno", "cubic", "bbr"]
         );
         assert!(parse_tcp_cc_available("  \n").is_empty());
+    }
+
+    #[test]
+    fn qdisc_safety_and_baseline_prior() {
+        assert!(is_safe_disc("prio"));
+        assert!(is_safe_disc("pfifo_fast"));
+        assert!(!is_safe_disc(""));
+        assert!(!is_safe_disc("prio; id"));
+
+        let dir = std::env::temp_dir().join(format!("vinnet_base_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::with_dir(dir.clone());
+        record_baseline(
+            &store,
+            "QDISC",
+            &Prior::Qdisc(vec![
+                ("wlan0".into(), "pfifo_fast".into()),
+                ("rmnet_data0".into(), "prio".into()),
+            ]),
+        );
+        record_baseline(
+            &store,
+            "NetDev Max Backlog",
+            &Prior::Value {
+                norm: "1000".into(),
+                raw: None,
+            },
+        );
+        assert_eq!(
+            baseline_prior(&store, "QDISC").map(|p| p.encode()),
+            Some("Q|wlan0=pfifo_fast,rmnet_data0=prio".to_string())
+        );
+        assert_eq!(
+            baseline_prior(&store, "NetDev Max Backlog").map(|p| p.encode()),
+            Some("V|1000|".to_string())
+        );
+        assert!(baseline_prior(&store, "Missing").is_none());
+
+        // Kernel fingerprint invalidates legacy/stale baselines
+        assert!(baseline_matches("KERNEL|Linux 6.1 #1\nNetDev Max Backlog|V|4096|\n", "Linux 6.1 #1"));
+        assert!(!baseline_matches("NetDev Max Backlog|V|4096|\n", "Linux 6.1 #1"));
+        assert!(!baseline_matches("KERNEL|Linux 6.1 #1\n", "Linux 6.1 #2"));
+        let kdir = std::env::temp_dir().join(format!("vinnet_kern_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&kdir);
+        let kstore = Store::with_dir(kdir.clone());
+        let prior_old = Prior::Value { norm: "4096".into(), raw: None };
+        let prior_new = Prior::Value { norm: "10000".into(), raw: None };
+        record_baseline_with(&kstore, "NetDev Max Backlog", &prior_old, "Linux 6.1 #1");
+        let t1 = fs::read_to_string(baseline_path(&kstore)).unwrap();
+        assert!(baseline_matches(&t1, "Linux 6.1 #1"));
+        assert!(t1.contains("NetDev Max Backlog|V|4096|"));
+        record_baseline_with(&kstore, "NetDev Max Backlog", &prior_new, "Linux 6.1 #2");
+        let t2 = fs::read_to_string(baseline_path(&kstore)).unwrap();
+        assert!(baseline_matches(&t2, "Linux 6.1 #2"));
+        assert!(!t2.contains("4096"));
+        assert!(t2.contains("NetDev Max Backlog|V|10000|"));
+        let _ = fs::remove_dir_all(&kdir);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
