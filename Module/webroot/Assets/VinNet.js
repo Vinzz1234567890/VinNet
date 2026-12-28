@@ -842,8 +842,19 @@ function UpdateSelectDisplay(Select, Tweak, Value) {
 function SyncCardActive(Card) {
     if (!Card) return;
     const Active = [...Card.querySelectorAll('.TweakSelect')].some(Select => {
-        const Default = SelectDefaults.get(Select.dataset.tweakId);
-        return Default != null && Select.dataset.current !== Default;
+        const ID = Select.dataset.tweakId;
+        const Default = SelectDefaults.get(ID);
+        if (Default == null) return false;
+        const Current = Select.dataset.current;
+        if (typeof Default === 'object') {
+            const DevMap = SelectDevMaps.get(ID) || {};
+            const Target = Select.dataset.target || 'all';
+            if (Target === 'all') {
+                return Object.keys(Default).some(Iface => DevMap[Iface] && DevMap[Iface] !== '—' && DevMap[Iface] !== Default[Iface]);
+            }
+            return Boolean(Current && Current !== '—' && Default[Target] && Current !== Default[Target]);
+        }
+        return Boolean(Current && Current !== '—' && Current !== Default);
     });
     Card.classList.toggle('TweakActive', Active);
 }
@@ -936,7 +947,17 @@ async function LoadDeviceDefaults() {
         const Raw = await exec(`cat ${Core}/Baseline.state 2>/dev/null`, true, 5000);
         for (const Line of String(Raw || '').split('\n')) {
             const Parts = Line.split('|');
-            if (Parts.length >= 3 && Parts[1] === 'V' && Parts[2]) SelectDefaults.set(Parts[0], Parts[2]);
+            if (Parts.length >= 3 && Parts[1] === 'V' && Parts[2]) SelectDefaults.set(Parts[0], Parts[2].trim());
+            else if (Parts.length >= 3 && Parts[1] === 'Q' && Parts[2]) {
+                const MapObj = {};
+                for (const Entry of Parts[2].split(',')) {
+                    const At = Entry.indexOf('=');
+                    if (At <= 0) continue;
+                    const Iface = Entry.slice(0, At).trim(), Disc = Entry.slice(At + 1).trim();
+                    if (Iface && Disc) MapObj[Iface] = Disc;
+                }
+                if (Object.keys(MapObj).length) SelectDefaults.set(Parts[0], MapObj);
+            }
         }
     } catch (Err) { Log('Defaults', `baseline | ${Err || 'failed'}`); }
 }
@@ -955,8 +976,16 @@ async function CheckTweaks() {
                 ? (!Tweak.HasInterfaces ? { all: Text } : ParseSelectOutput(ID, Out))
                 : [].concat(Tweak.Expect).some(E => Text.split(/\s+/).includes(E)));
             if (Tweak.Type === 'select' && !SelectDefaults.has(ID)) {
-                const Live = LiveState.get(ID)?.all;
-                if (Live) SelectDefaults.set(ID, Live);
+                const Live = LiveState.get(ID);
+                if (Tweak.HasInterfaces && Live && typeof Live === 'object') {
+                    const MapObj = {};
+                    for (const [K, V] of Object.entries(Live)) {
+                        if (K !== 'all' && V) MapObj[K] = V;
+                    }
+                    if (Object.keys(MapObj).length) SelectDefaults.set(ID, MapObj);
+                } else if (Live?.all) {
+                    SelectDefaults.set(ID, Live.all);
+                }
             }
         } catch (Err) {
             Unsupported.add(ID);
