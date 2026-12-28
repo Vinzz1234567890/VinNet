@@ -78,6 +78,7 @@
     'Uplink measurement failed': 'Pengukuran uplink gagal',
     'Applied, but unable to save state': 'Diterapkan, tetapi status gagal disimpan',
     'Unable to apply tweak': 'Gagal menerapkan tweak',
+    'Unable to reset tweak': 'Gagal mengembalikan tweak',
     'Disable IP Reach Disconnect': 'Nonaktifkan IP Reach Disconnect',
     'Stops Wi-Fi from dropping out when the network is unstable.': 'Mencegah Wi-Fi terputus saat jaringan tidak stabil.',
     'Optimize QDISC': 'Optimalkan QDISC',
