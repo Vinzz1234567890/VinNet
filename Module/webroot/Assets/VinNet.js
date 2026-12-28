@@ -826,16 +826,51 @@ async function ProbeSelect(ID, Tweak) {
     }
 }
 
+const OptionLabel = (Tweak, Value) => Value === 'custom'
+    ? T('Custom')
+    : (Tweak.Options[Value]?.Label ?? (Value.includes('+') ? Value.replace('+', ' + ') : Value));
+
+function BaselineTargetInfo(ID, Tweak, Target = 'all') {
+    const Default = SelectDefaults.get(ID);
+    if (Default == null) return null;
+    if (typeof Default === 'string') return { value: Default, label: OptionLabel(Tweak, Default) };
+    if (Target !== 'all') {
+        const Value = Default[Target];
+        return Value ? { value: Value, label: OptionLabel(Tweak, Value) } : null;
+    }
+    const Unique = [...new Set(Object.values(Default).filter(Boolean))];
+    if (!Unique.length) return null;
+    if (Unique.length === 1) return { value: Unique[0], label: OptionLabel(Tweak, Unique[0]) };
+    return { value: 'custom', label: Unique.map(V => OptionLabel(Tweak, V)).join(', ') };
+}
+
+function HasSavedPref(ID, Target = 'all') {
+    if (Target === 'all') return Preferences.has(ID) || [...Preferences.keys()].some(K => K.startsWith(ID + ':'));
+    return Preferences.has(`${ID}:${Target}`) || Preferences.has(ID);
+}
+
+function IsTargetOverridden(ID, Target, Current) {
+    if (HasSavedPref(ID, Target)) return true;
+    const Default = SelectDefaults.get(ID);
+    if (Default == null) return false;
+    if (typeof Default === 'object') {
+        const DevMap = SelectDevMaps.get(ID) || {};
+        if (Target === 'all') {
+            return Object.keys(Default).some(Iface => DevMap[Iface] && DevMap[Iface] !== '—' && DevMap[Iface] !== Default[Iface]);
+        }
+        return Boolean(Current && Current !== '—' && Default[Target] && Current !== Default[Target]);
+    }
+    return Boolean(Current && Current !== '—' && Current !== Default);
+}
+
 function UpdateSelectDisplay(Select, Tweak, Value) {
     Select.dataset.current = Value;
-    const Choices = SelectChoices.get(Select.dataset.tweakId) || [];
-    Select.classList.toggle('TweakSelectStatic', Choices.filter(Key => Key !== Value).length === 0);
-    const Label = Value === 'custom' ? T('Custom') : (Tweak.Options[Value]?.Label ?? Value);
-    Select.querySelector('.TweakSelectValue').textContent = Label;
-    for (const Item of Select.querySelectorAll('.TweakSelectItem')) {
+    Select.querySelector('.TweakSelectValue').textContent = OptionLabel(Tweak, Value);
+    for (const Item of Select.querySelectorAll('.TweakSelectItem:not(.TweakSelectReset)')) {
         Item.classList.toggle('TweakSelectCurrent', Item.dataset.value === Value);
     }
-    SyncSelectMenu(Select);
+    const Visible = SyncSelectMenu(Select);
+    Select.classList.toggle('TweakSelectStatic', Visible === 0);
     SyncCardActive(Select.closest('.Card'));
 }
 
@@ -876,9 +911,34 @@ function DropdownOwnsGesture(Target) {
 }
 
 function SyncSelectMenu(Select) {
-    let Visible = 0;
-    for (const Item of Select.querySelectorAll('.TweakSelectItem')) {
-        Item.hidden = Item.dataset.value === Select.dataset.current;
+    const Menu = Select.querySelector('.TweakSelectMenu');
+    const ID = Select.dataset.tweakId;
+    const Tweak = ID ? Tweaks[ID] : null;
+    const Current = Select.dataset.current;
+    const Target = Select.dataset.target || 'all';
+    const Info = Tweak ? BaselineTargetInfo(ID, Tweak, Target) : null;
+    const RegularItems = [...Menu.querySelectorAll('.TweakSelectItem:not(.TweakSelectReset)')];
+    const HasRegularMatch = Boolean(Info && Info.value !== 'custom' && RegularItems.some(Item => Item.dataset.value === Info.value));
+
+    let ResetItem = Menu.querySelector('.TweakSelectReset');
+    const ShowReset = Boolean(Tweak && Info && !HasRegularMatch && IsTargetOverridden(ID, Target, Current));
+    if (ShowReset) {
+        if (!ResetItem) {
+            ResetItem = CreateSelectItem('__default__', Info.label);
+            ResetItem.classList.add('TweakSelectReset');
+            ResetItem.dataset.reset = '1';
+            Menu.prepend(ResetItem);
+        } else {
+            ResetItem.querySelector('span').textContent = Info.label;
+        }
+        ResetItem.hidden = false;
+    } else if (ResetItem) {
+        ResetItem.hidden = true;
+    }
+
+    let Visible = ShowReset ? 1 : 0;
+    for (const Item of RegularItems) {
+        Item.hidden = Item.dataset.value === Current;
         if (!Item.hidden) Visible++;
     }
     return Visible;
@@ -1272,6 +1332,69 @@ async function ApplyTweak(ID, Payload, Target = 'all') {
             Control.disabled = CurrentUnsupported.has(ID);
         }
     }).catch(Err => Log('TweakQueue', `${ID} | ${Err || 'apply chain failed'}`));
+}
+
+async function ResetTweak(ID, Target = 'all', Info = null) {
+    const Tweak = Tweaks[ID];
+    if (!Tweak) return;
+    if (CurrentUnsupported.has(ID)) { Toast(T('Unsupported')); return; }
+    const Element = document.getElementById('Tweak-' + ID);
+    const Control = Element?.querySelector('.TweakSelectField');
+    if (!Element || !Control || PendingApplies.has(ID)) return;
+    const Default = SelectDefaults.get(ID);
+    if (Default == null) return;
+
+    Control.disabled = true;
+    PendingApplies.add(ID);
+    const PreviousPreferences = new Map([...Preferences].filter(([Key]) => Key === ID || Key.startsWith(ID + ':')));
+    const DevMap = SelectDevMaps.get(ID) || {};
+    const PrevDevMap = { ...DevMap };
+    const Label = Info?.label ?? BaselineTargetInfo(ID, Tweak, Target)?.label ?? '—';
+
+    if (Tweak.HasInterfaces && Target !== 'all') {
+        const Global = Preferences.get(ID);
+        if (typeof Global === 'string' && Global) {
+            Preferences.delete(ID);
+            const Ifaces = SelectIfaces.get(ID) || Object.keys(DevMap).filter(K => K !== 'all');
+            for (const Dev of Ifaces) if (Dev !== Target) Preferences.set(`${ID}:${Dev}`, Global);
+        }
+        Preferences.delete(`${ID}:${Target}`);
+        if (typeof Default === 'object' && Default[Target]) DevMap[Target] = Default[Target];
+        DevMap.all = ComputeAll(ID, DevMap);
+    } else {
+        for (const Key of [...Preferences.keys()]) if (Key === ID || Key.startsWith(ID + ':')) Preferences.delete(Key);
+        if (typeof Default === 'object') {
+            for (const [Dev, Disc] of Object.entries(Default)) DevMap[Dev] = Disc;
+            DevMap.all = ComputeAll(ID, DevMap);
+        } else {
+            DevMap.all = Default;
+        }
+    }
+    SelectDevMaps.set(ID, DevMap);
+    UpdateSelectDisplay(Element, Tweak, DevMap[Target] || '—');
+    const Scope = Tweak.HasInterfaces ? ` (${Target === 'all' ? T('All') : Target})` : '';
+    Toast(`${T(Tweak.Label || ID)}${Scope} > ${Label}`);
+
+    TweakQueue = TweakQueue.then(async () => {
+        let ResetOK = false;
+        try {
+            const Out = await runShell(`sh ${Service} reset '${ID}' '${Target}'`);
+            if (Out.split('\n').some(Line => Line.startsWith('FAIL'))) throw new Error(Out);
+            ResetOK = true;
+        } catch (Err) {
+            Log('TweakResetFail', `${ID} target=${Target} | ${Err || 'unknown error'}`);
+            SelectDirty.add(ID);
+            SelectDevMaps.set(ID, PrevDevMap);
+            for (const Key of [...Preferences.keys()]) if (Key === ID || Key.startsWith(ID + ':')) Preferences.delete(Key);
+            for (const [Key, Stored] of PreviousPreferences) Preferences.set(Key, Stored);
+            UpdateSelectDisplay(Element, Tweak, PrevDevMap[Target] || PrevDevMap.all || '—');
+            Toast(T('Unable to reset tweak'));
+        } finally {
+            PendingApplies.delete(ID);
+            Control.disabled = CurrentUnsupported.has(ID);
+            if (ResetOK) RefreshSelect(ID).catch(Err => { SelectDirty.add(ID); Log(`Refresh:${ID}`, `${Err || 're-read failed'}`); });
+        }
+    }).catch(Err => Log('TweakQueue', `${ID} | ${Err || 'reset chain failed'}`));
 }
 
 async function MeasureUplink() {
@@ -2086,13 +2209,21 @@ function SetupEventListeners() {
             CloseSelectMenus();
             const Value = Item.dataset.value, Handler = SettingHandlers[Select.id];
             if (Handler) { if (Value !== Select.dataset.current) await Handler(Value); return; }
-            if (Value !== Select.dataset.current) {
+            if (Value !== Select.dataset.current || Item.dataset.reset === '1') {
+                const TweakID = Select.dataset.tweakId;
+                const Target = Select.dataset.target || 'all';
+                const Tweak = Tweaks[TweakID];
+                const Info = Tweak ? BaselineTargetInfo(TweakID, Tweak, Target) : null;
+                if (Item.dataset.reset === '1' || (Info && Info.value !== 'custom' && Value === Info.value)) {
+                    ResetTweak(TweakID, Target, Info);
+                    return;
+                }
                 if (Value === 'cake') {
                     Toast(T('Measuring uplink…'));
                     try { await MeasureUplink(); }
                     catch (Err) { Log('Uplink', `${Err || 'measure failed'}`); Toast(T('Uplink measurement failed')); }
                 }
-                ApplyTweak(Select.dataset.tweakId, Value, Select.dataset.target || 'all');
+                ApplyTweak(TweakID, Value, Target);
             }
             return;
         }
