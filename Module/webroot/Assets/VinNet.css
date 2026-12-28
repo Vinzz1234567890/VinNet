@@ -1,9 +1,3 @@
-@property --page-pull {
-    syntax: '<length>';
-    inherits: false;
-    initial-value: 0px;
-}
-
 @font-face {
     font-family: 'Google Sans Flex';
     src: url('GoogleSansFlex.woff2') format('woff2');
@@ -214,7 +208,7 @@ textarea {
     position: absolute;
     inset: 0;
     --page-lane: 0%;
-    transform: translateX(calc(var(--page-base) + var(--page-drag) + var(--page-lane))) translateY(var(--page-pull, 0px));
+    transform: translateX(calc(var(--page-base) + var(--page-drag) + var(--page-lane)));
     transition: transform 0.4s var(--ease-smooth);
     overflow-y: auto;
     overscroll-behavior-y: none;
@@ -246,19 +240,12 @@ textarea {
     --page-lane: 400%;
 }
 
-.Pages.Dragging .Page,
-.Page.Pulling {
+.Pages.Dragging .Page {
     transition: none !important;
 }
 
-.Pages.Bounce .Page,
-.Page.BounceY {
+.Pages.Bounce .Page {
     transition: transform var(--bounce-ms, 480ms) var(--bounce-ease);
-}
-
-.Page.Pulling,
-.Page.BounceY {
-    will-change: transform;
 }
 
 .Navigation {
