@@ -123,6 +123,11 @@ const TWEAKS: &[Tweak] = &[
             &[("net.ipv4.tcp_slow_start_after_idle", "0", "1")],
         ),
     },
+    Tweak {
+        id: "TCP Congestion Control",
+        class: Class::Multitasking,
+        kind: Kind::SysctlValue(&["net.ipv4.tcp_congestion_control"]),
+    },
 ];
 
 const BOOT_LIVE_IDS: &[&str] = &[
@@ -134,6 +139,7 @@ const BOOT_LIVE_IDS: &[&str] = &[
     "NetDev Max Backlog",
     "NetDev Budget + Budget Usecs",
     "TCP Slow Start After Idle",
+    "TCP Congestion Control",
 ];
 
 fn find_tweak(id: &str) -> Option<&'static Tweak> {
@@ -155,9 +161,13 @@ fn allowed_values(id: &str) -> Option<&'static [&'static str]> {
         "sfb",
     ];
     const BACKLOG: &[&str] = &["1000", "2000", "4000", "8000", "10000"];
+    const TCP_CC: &[&str] = &[
+        "bbr", "bbr3", "westwood", "cubic", "bbr2", "illinois", "veno", "bbrplus",
+    ];
     match id {
         "QDISC" => Some(QDISC),
         "NetDev Max Backlog" => Some(BACKLOG),
+        "TCP Congestion Control" => Some(TCP_CC),
         "IP Reach Disconnect"
         | "Wi-Fi Force Low Latency Mode"
         | "Network Avoid Bad Wi-Fi & Mobile Data Always ON"
@@ -2924,6 +2934,22 @@ fn cmd_probe_qdisc() {
     let _ = tc(&["del", "dev", "lo", "root"]);
 }
 
+fn parse_tcp_cc_available(text: &str) -> Vec<String> {
+    text.split_whitespace().map(str::to_string).collect()
+}
+
+fn tcp_cc_available() -> Vec<String> {
+    sysctl_read("net.ipv4.tcp_available_congestion_control")
+        .map(|text| parse_tcp_cc_available(&text))
+        .unwrap_or_default()
+}
+
+fn cmd_probe_tcp_cc() {
+    for algo in tcp_cc_available() {
+        println!("{algo}");
+    }
+}
+
 fn cmd_uplink(store: &Store, args: &[String]) {
     let Some(value) = args
         .first()
@@ -3061,6 +3087,15 @@ fn cmd_save(store: &Store, args: &[String]) {
             println!("FAIL:save");
             std::process::exit(1);
         }
+    } else if id == "TCP Congestion Control" {
+        if !value_allowed(id, value) || !tcp_cc_available().iter().any(|algo| algo == value) {
+            println!("FAIL:unsupported value");
+            std::process::exit(1);
+        }
+        if !store.set_pref(id, value) {
+            println!("FAIL:save");
+            std::process::exit(1);
+        }
     } else if !value_allowed(id, value) || !store.set_pref(id, value) {
         println!("FAIL:invalid request");
         std::process::exit(1);
@@ -3098,6 +3133,10 @@ fn cmd_apply(store: &Store, args: &[String]) {
     let target = args.get(2).map_or("all", String::as_str);
     if find_tweak(id).is_none() || !value_allowed(id, value) {
         println!("FAIL:invalid request");
+        std::process::exit(1);
+    }
+    if id == "TCP Congestion Control" && !tcp_cc_available().iter().any(|algo| algo == value) {
+        println!("FAIL:unsupported value");
         std::process::exit(1);
     }
     let key = if id == "QDISC" {
@@ -3165,6 +3204,10 @@ fn cmd_boot_state(store: &Store) {
     cmd_bootstrap(store);
     for (iface, disc) in qdisc_list() {
         println!("QDISC:{iface} {disc}");
+    }
+    let tcp_cc = tcp_cc_available();
+    if !tcp_cc.is_empty() {
+        println!("TCPCC:{}", tcp_cc.join(" "));
     }
     for id in BOOT_LIVE_IDS {
         if let Some(value) = raw_live(id) {
@@ -3335,7 +3378,7 @@ fn usage() {
     println!("  profile get | set <package> <Gaming|Multitasking|None> | clear <package>");
     println!("  pref get <id> | set <id> <value> | clear <id> | test <id> <value>");
     println!("  tweaks | foreground | state | revert | baseline | daemon-log [lines]");
-    println!("  check <id> | probe-qdisc | uplink <mbps>");
+    println!("  check <id> | probe-qdisc | probe-tcp-cc | uplink <mbps>");
     println!("  log_level | log_buffer | theme | language [value]");
     println!("  save <id> <value> [target] | apply <id> <value> [target]");
     println!("  log <level> <tag>: <message> ... | export_log | toast <message>");
@@ -3360,6 +3403,7 @@ fn main() {
         Some("tweaks") => cmd_tweaks(),
         Some("check") => cmd_check(&store, args.get(1).map_or("", String::as_str)),
         Some("probe-qdisc") => cmd_probe_qdisc(),
+        Some("probe-tcp-cc") => cmd_probe_tcp_cc(),
         Some("uplink") => cmd_uplink(&store, &args[1..]),
         Some("log_level" | "log_buffer" | "theme" | "language") => {
             cmd_setting(&store, &args[0], &args[1..])
@@ -3478,6 +3522,22 @@ mod tests {
         assert!(!value_allowed("NetDev Budget + Budget Usecs", "1+2+3"));
         assert!(!value_allowed("NetDev Max Backlog", "999"));
         assert!(value_allowed("Wi-Fi Scan Throttle", "ON"));
+        for algo in [
+            "bbr", "bbr3", "westwood", "cubic", "bbr2", "illinois", "veno", "bbrplus",
+        ] {
+            assert!(value_allowed("TCP Congestion Control", algo));
+        }
+        assert!(!value_allowed("TCP Congestion Control", "reno"));
+        assert!(!value_allowed("TCP Congestion Control", "bbr; id"));
+    }
+
+    #[test]
+    fn tcp_cc_parser_splits_whitespace() {
+        assert_eq!(
+            parse_tcp_cc_available("reno cubic bbr\n"),
+            vec!["reno", "cubic", "bbr"]
+        );
+        assert!(parse_tcp_cc_available("  \n").is_empty());
     }
 
     #[test]
