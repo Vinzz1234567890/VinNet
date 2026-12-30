@@ -231,11 +231,11 @@ async function ExecFields(Entries) {
 }
 
 const Page = {
-    Dashboard: { Title: 'VinNet', Description: 'Simple Implementation of Network Optimization' },
-    Tweaks: { Title: 'Tweaks', Description: 'Apply Network Optimization Tweaks' },
-    Profiles: { Title: 'Profiles', Description: 'Manage Application Profiles' },
-    Settings: { Title: 'Settings', Description: 'Configure Module Behavior' },
-    Info: { Title: 'Info', Description: 'Details about Module' },
+    Dashboard: { Title: 'VinNet' },
+    Tweaks: { Title: 'Tweaks' },
+    Profiles: { Title: 'Profiles' },
+    Settings: { Title: 'Settings' },
+    Info: { Title: 'Info' },
 };
 const PageList = Object.keys(Page);
 const PagesElement = document.querySelector('.Pages');
@@ -247,7 +247,7 @@ let DragOffset = 0, PendingOffset = 0, DragFrameID = 0, Dragging = false;
 let DragLastX = 0, DragLastAt = 0, DragVelocity = 0;
 let GestureAxis = null, GestureKind = null, GestureStartX = 0, GestureStartY = 0, GesturePointerID = null;
 let NavigationButtons = null, NavigationSVGS = null, NavigationSVGButtonMap = null;
-let HeaderTitle = null, HeaderDescription = null, HeaderTimer = 0;
+let HeaderTitle = null, HeaderTimer = 0;
 let LastPageBase = null, LastPageDrag = null;
 
 function RenderPages() {
@@ -291,16 +291,13 @@ function UpdateNavigationIcons() {
 
 function FillHeader(Meta) {
     HeaderTitle.dataset.i18n = Meta.Title;
-    HeaderDescription.dataset.i18n = Meta.Description;
     HeaderTitle.textContent = T(Meta.Title);
-    HeaderDescription.textContent = T(Meta.Description);
 }
 
 function UpdateHeader(Meta) {
     if (!Meta) return;
     HeaderTitle ||= document.querySelector('.HeaderTitle');
-    HeaderDescription ||= document.querySelector('.HeaderDescription');
-    if (!HeaderTitle || !HeaderDescription) return;
+    if (!HeaderTitle) return;
     const HeaderText = HeaderTitle.parentElement;
     if (!HeaderText) { FillHeader(Meta); return; }
     HeaderText.style.opacity = '0';
