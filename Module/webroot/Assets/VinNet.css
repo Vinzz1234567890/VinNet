@@ -1682,16 +1682,18 @@ textarea {
 }
 
 [data-theme="MiuiX"] #PageSettings>.Card:first-child,
-[data-theme="MiuiX"] #PageSettings>.Card:nth-child(2) {
+[data-theme="MiuiX"] #PageSettings>.Card:nth-child(2),
+[data-theme="MiuiX"] #PageSettings>.Card:nth-child(3) {
     border-radius: var(--mx-card);
     box-shadow: var(--mx-shadow);
 }
 
-[data-theme="MiuiX"] #PageSettings>.Card:nth-child(2) {
+[data-theme="MiuiX"] #PageSettings>.Card:nth-child(2),
+[data-theme="MiuiX"] #PageSettings>.Card:nth-child(3) {
     margin-top: 14px;
 }
 
-[data-theme="MiuiX"] #PageSettings>.Card:nth-child(3) {
+[data-theme="MiuiX"] #PageSettings>.Card:nth-child(4) {
     margin-top: 14px;
     border-radius: var(--mx-card) var(--mx-card) 0 0;
 }
@@ -1711,7 +1713,7 @@ textarea {
     border-radius: var(--mx-card);
 }
 
-[data-theme="MiuiX"] #PageSettings>.Card:nth-child(n+4)::before,
+[data-theme="MiuiX"] #PageSettings>.Card:nth-child(n+5)::before,
 [data-theme="MiuiX"] #PageTweaks>.Card+.Card::before {
     content: "";
     position: absolute;
