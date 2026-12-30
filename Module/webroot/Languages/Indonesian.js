@@ -99,4 +99,6 @@
     'Stops TCP from resetting after idle, so speed recovers right away.': 'Mencegah TCP mengulang dari awal setelah idle, jadi kecepatan langsung pulih.',
     'Change TCP Congestion Control': 'Ubah TCP Congestion Control',
     'Selects the kernel algorithm that controls TCP send rate and responds to packet loss or delay.': 'Memilih algoritma kernel untuk mengatur laju kirim TCP dan merespons packet loss atau jeda.',
+    'Enable TCP Thin Linear Timeouts': 'Aktifkan TCP Thin Linear Timeouts',
+    'Retries lost packets linearly on thin streams instead of doubling the wait time.': 'Mengirim ulang paket hilang secara linear pada aliran data kecil tanpa menggandakan jeda tunggu.',
 };
