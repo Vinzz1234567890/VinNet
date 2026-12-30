@@ -1,10 +1,5 @@
 (window.VinNetStrings = window.VinNetStrings || {})['Indonesian'] = {
-    'Simple Implementation of Network Optimization': 'Implementasi Sederhana dari Optimalisasi Jaringan',
     'JavaScript is required…': 'JavaScript diperlukan…',
-    'Apply Network Optimization Tweaks': 'Terapkan Tweak Optimalisasi Jaringan',
-    'Manage Application Profiles': 'Kelola Profil Aplikasi',
-    'Configure Module Behavior': 'Atur Perilaku Modul',
-    'Details about Module': 'Detail Modul',
     'Dashboard': 'Dasbor',
     'Tweaks': 'Tweak',
     'Profiles': 'Profil',
