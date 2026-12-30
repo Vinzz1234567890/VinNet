@@ -8,7 +8,7 @@
 :root {
     --safe-top: var(--window-inset-top, env(safe-area-inset-top, 0px));
     --safe-bottom: var(--window-inset-bottom, env(safe-area-inset-bottom, 0px));
-    --botnav-h: calc(68px + var(--safe-bottom));
+    --botnav-h: calc(66px + var(--safe-bottom));
     --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
     --ease-smooth: cubic-bezier(0.2, 1, 0.2, 1);
     --pri: var(--primary, #A8C7FA);
@@ -33,13 +33,13 @@
     --brand-telegram: #26A5E4;
     --loader: 25px;
     --loader-ring: 3px;
-    --fs-display: 28px;
+    --fs-display: 32px;
     --fs-heading: 17px;
     --fs-title: 15px;
     --fs-body: 13px;
     --fs-caption: 11px;
     --fs-category: 17px;
-    --fs-nav: 12px;
+    --fs-nav: 11px;
 }
 
 @media (prefers-color-scheme: light) {
@@ -165,9 +165,9 @@ textarea {
 
 .Header {
     flex-shrink: 0;
-    padding: calc(16px + var(--safe-top)) 18px 14px;
-    background: var(--surf-lo);
-    border-bottom: 1px solid color-mix(in srgb, var(--out-var) 40%, transparent);
+    padding: calc(20px + var(--safe-top)) 18px 18px;
+    background: var(--surf-c);
+    border-bottom: 1px solid var(--divider);
     touch-action: none;
     contain: layout style;
 }
@@ -182,15 +182,6 @@ textarea {
     font-weight: 800;
     letter-spacing: -0.4px;
     line-height: 1.1;
-}
-
-.HeaderDescription {
-    font-size: var(--fs-body);
-    font-weight: 400;
-    color: var(--on-surf-var);
-    letter-spacing: 0;
-    margin-top: 4px;
-    line-height: 1.45;
 }
 
 .Pages {
@@ -266,7 +257,7 @@ textarea {
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding: 8px 0 10px;
+    padding: 6px 0 8px;
     gap: 4px;
     cursor: pointer;
     transition: transform 0.15s ease;
@@ -274,10 +265,10 @@ textarea {
 
 .NavigationBar svg,
 .NavigationBarActive svg {
-    width: 64px;
-    height: 32px;
-    padding: 4px 20px;
-    border-radius: 16px;
+    width: 68px;
+    height: 34px;
+    padding: 5px 22px;
+    border-radius: 17px;
     fill: var(--on-surf-var);
     transition: fill 0.2s, background-color 0.25s var(--ease-smooth), transform 0.25s var(--spring);
 }
@@ -294,7 +285,8 @@ textarea {
 
 .NavigationBarLabel {
     font-size: var(--fs-nav);
-    font-weight: 600;
+    line-height: 1.2;
+    font-weight: 500;
     color: var(--on-surf-var);
     opacity: 0.7;
     transition: color 0.15s, opacity 0.15s;
@@ -302,7 +294,7 @@ textarea {
 
 .NavigationBarActive .NavigationBarLabel {
     color: var(--pri);
-    font-weight: 700;
+    font-weight: 600;
     opacity: 1;
 }
 
@@ -1457,7 +1449,7 @@ textarea {
 
 .Snack {
     position: fixed;
-    bottom: calc(80px + var(--safe-bottom));
+    bottom: calc(var(--botnav-h) + 12px);
     left: 50%;
     transform: translateX(-50%) translateY(20px) scale(0.92);
     background: color-mix(in srgb, var(--surf-hi) 92%, var(--pri));
@@ -1484,6 +1476,7 @@ textarea {
 }
 
 [data-theme="MiuiX"] {
+    --botnav-h: calc(62px + var(--safe-bottom));
     --bg: #F2F3F5;
     --on-surf: #101114;
     --on-surf-var: #6B7280;
@@ -1515,7 +1508,7 @@ textarea {
 }
 
 [data-theme="MiuiX"] .Header {
-    padding: calc(20px + var(--safe-top)) 20px 15px;
+    padding: calc(22px + var(--safe-top)) 20px 18px;
     background: var(--bg);
     border-bottom: 0;
     box-shadow: none;
@@ -1523,14 +1516,8 @@ textarea {
 
 [data-theme="MiuiX"] .HeaderTitle {
     font-weight: 700;
-    letter-spacing: -0.7px;
+    letter-spacing: -0.8px;
     line-height: 1.12;
-}
-
-[data-theme="MiuiX"] .HeaderDescription {
-    line-height: 1.4;
-    margin-top: 3px;
-    letter-spacing: 0.1px;
 }
 
 [data-theme="MiuiX"] .BannerWrap {
@@ -1880,8 +1867,8 @@ textarea {
 
 [data-theme="MiuiX"] .NavigationBar svg,
 [data-theme="MiuiX"] .NavigationBarActive svg {
-    width: 28px;
-    height: 28px;
+    width: 30px;
+    height: 30px;
     padding: 0;
     border-radius: 8px;
     background: transparent;
