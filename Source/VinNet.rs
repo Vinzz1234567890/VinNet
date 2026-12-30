@@ -128,6 +128,14 @@ const TWEAKS: &[Tweak] = &[
         class: Class::Multitasking,
         kind: Kind::SysctlValue(&["net.ipv4.tcp_congestion_control"]),
     },
+    Tweak {
+        id: "TCP Thin Linear Timeouts",
+        class: Class::Multitasking,
+        kind: Kind::Switch(
+            Backend::Sysctl,
+            &[("net.ipv4.tcp_thin_linear_timeouts", "1", "0")],
+        ),
+    },
 ];
 
 const BOOT_LIVE_IDS: &[&str] = &[
@@ -140,6 +148,7 @@ const BOOT_LIVE_IDS: &[&str] = &[
     "NetDev Budget + Budget Usecs",
     "TCP Slow Start After Idle",
     "TCP Congestion Control",
+    "TCP Thin Linear Timeouts",
 ];
 
 fn find_tweak(id: &str) -> Option<&'static Tweak> {
@@ -173,7 +182,8 @@ fn allowed_values(id: &str) -> Option<&'static [&'static str]> {
         | "Network Avoid Bad Wi-Fi & Mobile Data Always ON"
         | "BLE Scan Always Enabled"
         | "Wi-Fi Scan Throttle"
-        | "TCP Slow Start After Idle" => Some(ONOFF),
+        | "TCP Slow Start After Idle"
+        | "TCP Thin Linear Timeouts" => Some(ONOFF),
         _ => None,
     }
 }
@@ -3698,6 +3708,9 @@ mod tests {
         }
         assert!(!value_allowed("TCP Congestion Control", "reno"));
         assert!(!value_allowed("TCP Congestion Control", "bbr; id"));
+        assert!(value_allowed("TCP Thin Linear Timeouts", "ON"));
+        assert!(value_allowed("TCP Thin Linear Timeouts", "OFF"));
+        assert!(!value_allowed("TCP Thin Linear Timeouts", "1"));
     }
 
     #[test]
