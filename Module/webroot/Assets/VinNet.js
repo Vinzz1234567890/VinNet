@@ -775,6 +775,11 @@ const Tweaks = {
         ProbeCommand: `sh ${Service} probe-tcp-cc`,
         CheckCommand: `sh ${Service} check 'TCP Congestion Control'`,
     },
+    'TCP Thin Linear Timeouts': {
+        Label: 'Enable TCP Thin Linear Timeouts', Icon: 'TCPThinLinearTimeouts', Category: 'Multitasking',
+        Description: 'Retries lost packets linearly on thin streams instead of doubling the wait time.',
+        CheckCommand: `sh ${Service} check 'TCP Thin Linear Timeouts'`, Expect: '1', ONLabel: 'Enabled', OFFLabel: 'Disabled',
+    },
 };
 
 let TweakQueue = Promise.resolve(), CurrentUnsupported = new Set(), BootStatus = null;
