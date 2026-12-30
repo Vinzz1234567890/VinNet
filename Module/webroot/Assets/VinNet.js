@@ -1570,6 +1570,25 @@ async function ApplyLogBuffer(Size) {
         SyncLogBufferState);
 }
 
+let DisableToast = false;
+async function ApplyDisableToast(Disabled) {
+    const Input = document.getElementById('SettingDisableToast');
+    const Previous = DisableToast;
+    DisableToast = Boolean(Disabled);
+    if (Input) Input.disabled = true;
+    try {
+        await exec(`sh ${Service} disable_toast ${DisableToast ? '1' : '0'}`);
+        Toast(`${T('Disable Toast')} > ${T(DisableToast ? 'Enabled' : 'Disabled')}`);
+    } catch (Err) {
+        DisableToast = Previous;
+        if (Input) Input.checked = Previous;
+        Log('DisableToast', `${Disabled ? '1' : '0'} | ${Err || 'save failed'}`);
+        Toast(T('Unable to save setting'));
+    } finally {
+        if (Input) Input.disabled = false;
+    }
+}
+
 const SettingHandlers = {
     SettingLogLevel: ApplyLogLevel,
     SettingLogBuffer: ApplyLogBuffer,
@@ -1608,6 +1627,7 @@ async function LoadTheme() {
 
 async function LoadSettings() {
     const ExportBtn = document.getElementById('BtnExportLog');
+    const ToastInput = document.getElementById('SettingDisableToast');
     if (typeof window.ksu?.exec !== 'function') {
         for (const ID of ['SettingLogLevel', 'SettingLogBuffer', 'SettingTheme', 'SettingLanguage']) {
             const Select = document.getElementById(ID);
@@ -1616,11 +1636,13 @@ async function LoadSettings() {
             Select.dataset.current = '—';
             Select.querySelector('.TweakSelectValue').textContent = '—';
         }
+        if (ToastInput) { ToastInput.checked = false; ToastInput.disabled = true; }
         if (ExportBtn) {
             ExportBtn.classList.add('TweakSelectDisabled');
             ExportBtn.disabled = true;
             ExportBtn.innerHTML = '<span>—</span>';
         }
+        DisableToast = false;
         LogLevel = 'Off';
         LogQueue = [];
         return;
@@ -1628,6 +1650,14 @@ async function LoadSettings() {
     if (ExportBtn) {
         ExportBtn.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#ExportLog"></use></svg><span data-i18n="Export">${T('Export')}</span>`;
     }
+    try {
+        const Raw = BootSettings.has('disable_toast') ? BootSettings.get('disable_toast') : await exec(`sh ${Service} disable_toast`);
+        DisableToast = Raw === '1';
+    } catch (Err) {
+        DisableToast = false;
+        Log('DisableToast', `read | ${Err || 'failed'}`);
+    }
+    if (ToastInput) { ToastInput.checked = DisableToast; ToastInput.disabled = false; }
     try {
         const Level = BootSettings.has('log_level') ? BootSettings.get('log_level') : await exec(`sh ${Service} log_level`);
         if (!LogLevels.includes(Level)) throw new Error(`invalid level [${Level}]`);
@@ -2114,6 +2144,10 @@ function SetupEventListeners() {
     });
 
     document.addEventListener('change', Event => {
+        if (Event.target.id === 'SettingDisableToast') {
+            ApplyDisableToast(Event.target.checked);
+            return;
+        }
         if (Event.target.matches('#PageTweaks input[type="checkbox"]')) {
             ApplyTweak(Event.target.dataset.tweakId, Event.target.checked);
         }
