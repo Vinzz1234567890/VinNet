@@ -44,6 +44,7 @@
     'Developer': 'Pengembang',
     'Theme': 'Tema',
     'Language': 'Bahasa',
+    'Disable Toast': 'Nonaktifkan Toast',
     'Log Level': 'Tingkat Log',
     'Log Buffer': 'Bufer Log',
     'Export Log': 'Ekspor Log',
