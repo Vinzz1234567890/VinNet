@@ -576,6 +576,10 @@ impl Store {
         })
     }
 
+    fn toast_disabled(&self) -> bool {
+        self.with_prefs(|c| c.map.get("DisableToast").is_some_and(|v| v == "1"))
+    }
+
     fn profiles(&self) -> HashMap<String, String> {
         self.with_prefs(|c| {
             c.map
@@ -2156,7 +2160,9 @@ impl Engine {
                 .log("Info", "recovered previous session, tweaks restored");
         }
         self.screen_on = screen_on();
-        probe_overlay_ready();
+        if !self.store.toast_disabled() {
+            probe_overlay_ready();
+        }
         if self.screen_on {
             self.resolve();
         }
@@ -2364,6 +2370,7 @@ impl Engine {
 
     fn warm(&mut self, wanted: bool) {
         if !wanted
+            || self.store.toast_disabled()
             || overlay_probe_cooldown_active()
             || self
                 .warm_at
@@ -2380,6 +2387,7 @@ impl Engine {
         if !usable_package(package) || self.profiles.is_empty() {
             return;
         }
+        let toast = toast && !self.store.toast_disabled();
         let desired = self.profiles.get(package).cloned();
         let current = self.runtime.profile.clone();
 
@@ -3101,6 +3109,12 @@ fn cmd_setting(store: &Store, name: &str, args: &[String]) {
                 std::process::exit(1);
             }
         }
+        ("disable_toast", None) => println!("{}", plain_pref_or(store, "DisableToast", "0")),
+        ("disable_toast", Some(val @ ("0" | "1"))) => {
+            if !save_pref_key(store, "DisableToast", val) {
+                std::process::exit(1);
+            }
+        }
         _ => std::process::exit(1),
     }
 }
@@ -3369,6 +3383,10 @@ fn cmd_boot_state(store: &Store) {
     println!("STATE:profile={}", runtime.profile.unwrap_or_default());
     println!("STATE:applied={}", runtime.applied.len());
     println!("SETTING:language={}", plain_pref(store, "Language"));
+    println!(
+        "SETTING:disable_toast={}",
+        plain_pref_or(store, "DisableToast", "0")
+    );
     println!("SETTING:theme={}", plain_pref(store, "Theme"));
     println!(
         "SETTING:log_level={}",
@@ -3557,7 +3575,7 @@ fn usage() {
     println!("  pref get <id> | set <id> <value> | clear <id> | test <id> <value>");
     println!("  tweaks | foreground | state | revert | baseline | daemon-log [lines]");
     println!("  check <id> | probe-qdisc | probe-tcp-cc | uplink <mbps>");
-    println!("  log_level | log_buffer | theme | language [value]");
+    println!("  log_level | log_buffer | theme | language | disable_toast [value]");
     println!("  save <id> <value> [target] | apply <id> <value> [target] | reset <id> [target]");
     println!("  log <level> <tag>: <message> ... | export_log | toast <message>");
 }
@@ -3583,7 +3601,7 @@ fn main() {
         Some("probe-qdisc") => cmd_probe_qdisc(),
         Some("probe-tcp-cc") => cmd_probe_tcp_cc(),
         Some("uplink") => cmd_uplink(&store, &args[1..]),
-        Some("log_level" | "log_buffer" | "theme" | "language") => {
+        Some("log_level" | "log_buffer" | "theme" | "language" | "disable_toast") => {
             cmd_setting(&store, &args[0], &args[1..])
         }
         Some("export_log") => cmd_export_log(&store),
@@ -3834,6 +3852,11 @@ mod tests {
             serialize_flat(&external).as_bytes()
         ));
         assert_eq!(store.language(), "Indonesian");
+        assert!(!store.toast_disabled());
+        assert!(save_pref_key(&store, "DisableToast", "1"));
+        assert!(store.toast_disabled());
+        assert!(save_pref_key(&store, "DisableToast", "0"));
+        assert!(!store.toast_disabled());
         let _ = fs::remove_dir_all(&dir);
     }
 
