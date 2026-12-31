@@ -1847,7 +1847,8 @@ async function LoadApps() {
 
 function SyncAppProfile(Row, Choice) {
     const Active = Choice === 'Gaming' || Choice === 'Multitasking' ? Choice : 'None';
-    if (Row.dataset.choice !== Active) {
+    const Changed = Row.dataset.choice !== Active;
+    if (Changed) {
         Row.dataset.choice = Active;
         const Badge = Row.querySelector('.AppBadge');
         if (Badge) {
@@ -1864,6 +1865,15 @@ function SyncAppProfile(Row, Choice) {
         }
     }
     SyncAppPriority(Row);
+    if (Changed && Active === 'Gaming' && Row.dataset.settable !== 'false') {
+        const Button = Row.querySelector('.AppPriority');
+        if (Button && !Button.hidden) {
+            Button.classList.remove('PriorityIn');
+            void Button.offsetWidth;
+            Button.classList.add('PriorityIn');
+            Button.addEventListener('animationend', () => Button.classList.remove('PriorityIn'), { once: true });
+        }
+    }
 }
 
 function SyncAppPriority(Row) {
@@ -1873,7 +1883,7 @@ function SyncAppPriority(Row) {
     const On = Gaming && Profiles.Priority.has(Row.dataset.package);
     const Label = T('Priority');
     Button.hidden = !Gaming;
-    Button.setAttribute('aria-pressed', On ? 'true' : 'false');
+    Button.setAttribute('aria-checked', On ? 'true' : 'false');
     const Icon = Button.querySelector('.AppPriorityIcon'), Path = Icon?.querySelector('path');
     if (Icon && Path) {
         const D = Icon.dataset[On ? 'fill' : 'outline'];
@@ -1940,6 +1950,13 @@ function CommitProfile(Package, Profile) {
     });
 }
 
+function SetPriorityBusy(Package, Busy) {
+    const Button = AppRowFor(Package)?.querySelector('.AppPriority');
+    if (!Button) return;
+    Button.toggleAttribute('data-saving', Busy);
+    Button.setAttribute('aria-busy', Busy ? 'true' : 'false');
+}
+
 function CommitPriority(Package, On) {
     if (Profiles.Priority.has(Package) === On) return;
     On ? Profiles.Priority.add(Package) : Profiles.Priority.delete(Package);
@@ -1947,6 +1964,7 @@ function CommitPriority(Package, On) {
     if (Row) SyncAppPriority(Row);
     const Token = (Profiles.PriorityTokens.get(Package) || 0) + 1;
     Profiles.PriorityTokens.set(Package, Token);
+    SetPriorityBusy(Package, true);
 
     ProfileQueue = ProfileQueue.then(async () => {
         if (typeof window.ksu?.exec !== 'function') throw new Error('root bridge unavailable');
@@ -1958,11 +1976,15 @@ function CommitPriority(Package, On) {
         Log('Priority', `${Package} | ${Err || 'save failed'}`);
         if (Profiles.PriorityTokens.get(Package) !== Token) return;
         Profiles.PriorityTokens.delete(Package);
+        SetPriorityBusy(Package, false);
         Toast(T('Unable to save setting'));
         await SyncProfiles();
         RenderApps();
     }).finally(() => {
-        if (Profiles.PriorityTokens.get(Package) === Token) Profiles.PriorityTokens.delete(Package);
+        if (Profiles.PriorityTokens.get(Package) === Token) {
+            Profiles.PriorityTokens.delete(Package);
+            SetPriorityBusy(Package, false);
+        }
     });
 }
 

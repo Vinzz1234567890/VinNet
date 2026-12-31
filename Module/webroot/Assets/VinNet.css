@@ -75,11 +75,6 @@
     display: none !important;
 }
 
-:focus-visible {
-    outline: 2px solid var(--pri);
-    outline-offset: 2px;
-}
-
 html,
 body {
     height: 100%;
@@ -1073,11 +1068,6 @@ textarea {
     cursor: default;
 }
 
-.Switch input:focus-visible~.SwitchTrack {
-    outline: 2px solid var(--pri);
-    outline-offset: 2px;
-}
-
 .Switch input:checked~.SwitchTrack {
     background-color: var(--pri);
     border-color: var(--pri);
@@ -1193,12 +1183,6 @@ textarea {
 .AppSearch::placeholder {
     color: var(--on-surf-var);
     opacity: 0.85;
-}
-
-.AppSearch:focus-visible {
-    outline: none;
-    border-color: var(--pri);
-    box-shadow: 0 0 0 3px var(--pri-mix-14);
 }
 
 .AppSearchClear {
@@ -1393,17 +1377,28 @@ textarea {
     color: var(--on-surf-var);
     flex-shrink: 0;
     cursor: pointer;
-    transition: background-color 0.2s var(--ease-smooth), border-color 0.2s var(--ease-smooth), color 0.2s var(--ease-smooth), box-shadow 0.2s var(--ease-smooth), transform 0.15s ease;
+    transition: background-color 0.2s var(--ease-smooth), border-color 0.2s var(--ease-smooth), color 0.2s var(--ease-smooth), opacity 0.2s var(--ease-smooth), transform 0.15s ease;
+}
+
+.AppPriority[data-saving] {
+    opacity: 0.55;
+    pointer-events: none;
+    cursor: progress;
+}
+
+.AppPriority.PriorityIn {
+    animation: PriorityIn 0.28s var(--ease-smooth);
+}
+
+@keyframes PriorityIn {
+    from {
+        opacity: 0;
+        transform: scale(0.7);
+    }
 }
 
 .AppPriority:active {
     transform: scale(0.92);
-}
-
-.AppPriority:focus-visible {
-    outline: none;
-    border-color: var(--pri);
-    box-shadow: 0 0 0 3px var(--pri-mix-14);
 }
 
 .AppPriorityIcon {
@@ -1413,13 +1408,12 @@ textarea {
     flex-shrink: 0;
 }
 
-.AppPriority[aria-pressed="true"] {
-    border-color: color-mix(in srgb, var(--pri) 45%, var(--divider));
+.AppPriority[aria-checked="true"] {
     background: color-mix(in srgb, var(--pri) 14%, var(--surf-c));
     color: var(--pri);
 }
 
-.AppPriority[aria-pressed="true"] .AppPriorityIcon {
+.AppPriority[aria-checked="true"] .AppPriorityIcon {
     animation: PriorityPop 0.35s var(--ease-smooth);
 }
 
@@ -1454,7 +1448,7 @@ textarea {
         color: var(--on-surf);
     }
 
-    .AppPriority:not([aria-pressed="true"]):hover {
+    .AppPriority:not([aria-checked="true"]):hover {
         background: color-mix(in srgb, var(--on-surf-var) 12%, transparent);
         color: var(--on-surf);
     }
