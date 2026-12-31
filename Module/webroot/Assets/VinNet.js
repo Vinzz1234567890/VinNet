@@ -1952,7 +1952,7 @@ function CommitPriority(Package, On) {
         if (typeof window.ksu?.exec !== 'function') throw new Error('root bridge unavailable');
         const Out = await exec(`sh ${Service} priority set '${Package}' '${On ? 'on' : 'off'}'`);
         if (Out !== 'OK') throw new Error(Out || 'save failed');
-        if (Profiles.PriorityTokens.get(Package) === Token) Toast(`${T('Priority')} > ${T(On ? 'Enabled' : 'Disabled')}`);
+        if (Profiles.PriorityTokens.get(Package) === Token) Toast(`${AppLabelFor(Package)} > ${T('Priority')} ${T(On ? 'Enabled' : 'Disabled')}`);
         Log('Priority', `${Package} > ${On ? 'on' : 'off'}`, 'Debug');
     }).catch(async Err => {
         Log('Priority', `${Package} | ${Err || 'save failed'}`);
