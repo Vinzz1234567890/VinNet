@@ -503,18 +503,27 @@
 
     <template id="AppRowTemplate">
         <div class="AppRow">
-            <button type="button" class="AppTrigger" aria-expanded="false">
-                <div class="AppIcon"><span class="AppIconFallback"></span><img alt="" width="40" height="40"
-                        loading="lazy" decoding="async" draggable="false"></div>
-                <div class="AppText">
-                    <div class="AppName"></div>
-                    <div class="AppPackage"></div>
-                </div>
-                <span class="AppBadge" hidden></span>
-                <svg class="AppChevron" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M7 10l5 5 5-5z" />
-                </svg>
-            </button>
+            <div class="AppHeader">
+                <button type="button" class="AppTrigger" aria-expanded="false">
+                    <div class="AppIcon"><span class="AppIconFallback"></span><img alt="" width="40" height="40"
+                            loading="lazy" decoding="async" draggable="false"></div>
+                    <div class="AppText">
+                        <div class="AppName"></div>
+                        <div class="AppPackage"></div>
+                    </div>
+                    <span class="AppBadge" hidden></span>
+                    <svg class="AppChevron" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M7 10l5 5 5-5z" />
+                    </svg>
+                </button>
+                <button type="button" class="AppPriority" aria-pressed="false" hidden>
+                    <svg class="AppPriorityIcon" viewBox="0 0 24 24" aria-hidden="true"
+                        data-outline="m22 9.24-7.19-.62L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21 12 17.27 18.18 21l-1.63-7.03L22 9.24zM12 15.4l-3.76 2.27 1-4.28-3.32-2.88 4.38-.38L12 6.1l1.71 4.04 4.38.38-3.32 2.88 1 4.28L12 15.4z"
+                        data-fill="M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z">
+                        <path d="" />
+                    </svg>
+                </button>
+            </div>
             <div class="AppPanel" inert aria-hidden="true">
                 <div class="AppPanelInner">
                     <div class="AppProfileGroup" role="radiogroup">

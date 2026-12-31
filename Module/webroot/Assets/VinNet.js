@@ -1766,6 +1766,7 @@ function RenderRows(ContainerID, Rows) {
 const Profiles = {
     Apps: [], ByPackage: new Map(), Rows: new Map(), LoadedAt: 0, Loading: null, Query: '', Filter: 'user',
     Expanded: null, Selected: new Map(), Tokens: new Map(), Busy: false, Epoch: 0,
+    Priority: new Set(), PriorityTokens: new Map(),
 };
 let ProfileQueue = Promise.resolve(), AppSearchTimer = 0, AppRenderToken = 0;
 const AppCacheMs = 60000, AppSearchLimit = 30, AppRenderChunk = 30;
@@ -1846,20 +1847,41 @@ async function LoadApps() {
 
 function SyncAppProfile(Row, Choice) {
     const Active = Choice === 'Gaming' || Choice === 'Multitasking' ? Choice : 'None';
-    if (Row.dataset.choice === Active) return;
-    Row.dataset.choice = Active;
-    const Badge = Row.querySelector('.AppBadge');
-    if (Badge) {
-        const Show = Active !== 'None' && Row.dataset.settable !== 'false';
-        Badge.hidden = !Show;
-        Show ? Badge.dataset.i18n = Active : delete Badge.dataset.i18n;
-        Badge.textContent = Show ? T(Active) : '';
+    if (Row.dataset.choice !== Active) {
+        Row.dataset.choice = Active;
+        const Badge = Row.querySelector('.AppBadge');
+        if (Badge) {
+            const Show = Active !== 'None' && Row.dataset.settable !== 'false';
+            Badge.hidden = !Show;
+            Show ? Badge.dataset.i18n = Active : delete Badge.dataset.i18n;
+            Badge.textContent = Show ? T(Active) : '';
+        }
+        for (const Opt of Row.querySelectorAll('.AppProfileOption')) {
+            if (Opt.dataset.i18n) Opt.textContent = T(Opt.dataset.i18n);
+            const Match = Opt.dataset.profile === Active;
+            Opt.classList.toggle('AppProfileActive', Match);
+            Opt.setAttribute('aria-checked', Match ? 'true' : 'false');
+        }
     }
-    for (const Opt of Row.querySelectorAll('.AppProfileOption')) {
-        if (Opt.dataset.i18n) Opt.textContent = T(Opt.dataset.i18n);
-        const Match = Opt.dataset.profile === Active;
-        Opt.classList.toggle('AppProfileActive', Match);
-        Opt.setAttribute('aria-checked', Match ? 'true' : 'false');
+    SyncAppPriority(Row);
+}
+
+function SyncAppPriority(Row) {
+    const Button = Row.querySelector('.AppPriority');
+    if (!Button) return;
+    const Gaming = Row.dataset.choice === 'Gaming' && Row.dataset.settable !== 'false';
+    const On = Gaming && Profiles.Priority.has(Row.dataset.package);
+    const Label = T('Priority');
+    Button.hidden = !Gaming;
+    Button.setAttribute('aria-pressed', On ? 'true' : 'false');
+    const Icon = Button.querySelector('.AppPriorityIcon'), Path = Icon?.querySelector('path');
+    if (Icon && Path) {
+        const D = Icon.dataset[On ? 'fill' : 'outline'];
+        if (Path.getAttribute('d') !== D) Path.setAttribute('d', D);
+    }
+    if (Button.getAttribute('aria-label') !== Label) {
+        Button.setAttribute('aria-label', Label);
+        Button.title = Label;
     }
 }
 
@@ -1892,6 +1914,7 @@ function SetProfileBusy(Package, Busy) {
 function CommitProfile(Package, Profile) {
     if ((Profiles.Selected.get(Package) || 'None') === Profile) return;
     Profile === 'None' ? Profiles.Selected.delete(Package) : Profiles.Selected.set(Package, Profile);
+    if (Profile !== 'Gaming') Profiles.Priority.delete(Package);
     SyncProfileRows(Package);
     const Token = (Profiles.Tokens.get(Package) || 0) + 1;
     Profiles.Tokens.set(Package, Token);
@@ -1914,6 +1937,32 @@ function CommitProfile(Package, Profile) {
         RenderApps();
     }).finally(() => {
         if (Profiles.Tokens.get(Package) === Token) { Profiles.Tokens.delete(Package); SetProfileBusy(Package, false); }
+    });
+}
+
+function CommitPriority(Package, On) {
+    if (Profiles.Priority.has(Package) === On) return;
+    On ? Profiles.Priority.add(Package) : Profiles.Priority.delete(Package);
+    const Row = AppRowFor(Package);
+    if (Row) SyncAppPriority(Row);
+    const Token = (Profiles.PriorityTokens.get(Package) || 0) + 1;
+    Profiles.PriorityTokens.set(Package, Token);
+
+    ProfileQueue = ProfileQueue.then(async () => {
+        if (typeof window.ksu?.exec !== 'function') throw new Error('root bridge unavailable');
+        const Out = await exec(`sh ${Service} priority set '${Package}' '${On ? 'on' : 'off'}'`);
+        if (Out !== 'OK') throw new Error(Out || 'save failed');
+        if (Profiles.PriorityTokens.get(Package) === Token) Toast(`${T('Priority')} > ${T(On ? 'Enabled' : 'Disabled')}`);
+        Log('Priority', `${Package} > ${On ? 'on' : 'off'}`, 'Debug');
+    }).catch(async Err => {
+        Log('Priority', `${Package} | ${Err || 'save failed'}`);
+        if (Profiles.PriorityTokens.get(Package) !== Token) return;
+        Profiles.PriorityTokens.delete(Package);
+        Toast(T('Unable to save setting'));
+        await SyncProfiles();
+        RenderApps();
+    }).finally(() => {
+        if (Profiles.PriorityTokens.get(Package) === Token) Profiles.PriorityTokens.delete(Package);
     });
 }
 
@@ -2057,9 +2106,11 @@ async function LoadBootState() {
 async function SyncProfiles() {
     if (!window.ksu || typeof window.ksu.exec !== 'function') return;
     const Epoch = Profiles.Epoch;
-    let Raw = '';
+    let Raw = '', RawPriority = '';
     try { Raw = await exec(`sh ${Service} profile get`); }
     catch (Err) { Log('Profiles', `sync | ${Err || 'failed'}`); return; }
+    try { RawPriority = await exec(`sh ${Service} priority get`); }
+    catch (Err) { Log('Priority', `sync | ${Err || 'failed'}`); }
     if (Profiles.Epoch !== Epoch) return;
     const Stored = new Map();
     for (const Line of Raw.split('\n')) {
@@ -2074,6 +2125,15 @@ async function SyncProfiles() {
     for (const Package of Profiles.Tokens.keys()) {
         Pending.has(Package) ? Profiles.Selected.set(Package, Pending.get(Package)) : Profiles.Selected.delete(Package);
     }
+    const StoredPriority = new Set();
+    for (const Line of RawPriority.split('\n')) {
+        const At = Line.indexOf('=');
+        if (At > 0 && Line.slice(At + 1).trim() === '1') StoredPriority.add(Line.slice(0, At).trim());
+    }
+    const PendingPriority = new Map();
+    for (const Package of Profiles.PriorityTokens.keys()) PendingPriority.set(Package, Profiles.Priority.has(Package));
+    Profiles.Priority = StoredPriority;
+    for (const [Package, On] of PendingPriority) On ? Profiles.Priority.add(Package) : Profiles.Priority.delete(Package);
 }
 
 async function LoadProfiles(Force = false) {
@@ -2096,6 +2156,7 @@ async function LoadProfiles(Force = false) {
 function RelocalizeAppRows() {
     for (const Row of Profiles.Rows.values()) {
         for (const El of Row.querySelectorAll('[data-i18n]')) El.textContent = T(El.dataset.i18n);
+        SyncAppPriority(Row);
     }
 }
 
@@ -2185,6 +2246,13 @@ function SetupEventListeners() {
                 Select.dataset.target = Target;
                 if (Tweak) UpdateSelectDisplay(Select, Tweak, (SelectDevMaps.get(TweakID) || {})[Target] || '—');
             }
+            return;
+        }
+
+        const PriorityButton = Event.target.closest('.AppPriority');
+        if (PriorityButton) {
+            const Package = PriorityButton.closest('.AppRow')?.dataset.package;
+            if (Package) CommitPriority(Package, !Profiles.Priority.has(Package));
             return;
         }
 

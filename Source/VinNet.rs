@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -601,8 +601,39 @@ impl Store {
             let key = format!("Profile:{package}");
             if profile == "None" {
                 map.remove(&key);
+                map.remove(&format!("Priority:{package}"));
             } else {
                 map.insert(key, profile.to_string());
+                if profile != "Gaming" {
+                    map.remove(&format!("Priority:{package}"));
+                }
+            }
+        })
+    }
+
+    fn priorities(&self) -> HashSet<String> {
+        self.with_prefs(|c| {
+            c.map
+                .iter()
+                .filter_map(|(k, v)| {
+                    if v != "1" {
+                        return None;
+                    }
+                    k.strip_prefix("Priority:")
+                        .filter(|p| valid_package(p))
+                        .map(str::to_string)
+                })
+                .collect()
+        })
+    }
+
+    fn set_priority(&self, package: &str, on: bool) -> bool {
+        self.update_map(PREF_FILE, |map| {
+            let key = format!("Priority:{package}");
+            if on {
+                map.insert(key, "1".to_string());
+            } else {
+                map.remove(&key);
             }
         })
     }
@@ -857,10 +888,18 @@ struct Applied {
     prior: Prior,
 }
 
+#[derive(Clone)]
+struct PriorityRuntime {
+    package: String,
+    ifaces: Vec<String>,
+    detail: String,
+}
+
 #[derive(Default)]
 struct Runtime {
     package: Option<String>,
     profile: Option<String>,
+    priority: Option<PriorityRuntime>,
     applied: Vec<Applied>,
 }
 
@@ -874,6 +913,24 @@ fn load_runtime(store: &Store) -> Runtime {
             runtime.package = Some(v.to_string());
         } else if let Some(v) = line.strip_prefix("profile=") {
             runtime.profile = Some(v.to_string());
+        } else if let Some(v) = line.strip_prefix("priority=") {
+            let mut parts = v.split('|');
+            if let (Some(package), Some(ifaces)) = (parts.next(), parts.next())
+                && valid_package(package)
+            {
+                let ifaces: Vec<String> = ifaces
+                    .split(',')
+                    .filter(|n| valid_iface(n))
+                    .map(str::to_string)
+                    .collect();
+                if !ifaces.is_empty() {
+                    runtime.priority = Some(PriorityRuntime {
+                        package: package.to_string(),
+                        ifaces,
+                        detail: String::new(),
+                    });
+                }
+            }
         } else if let Some(v) = line.strip_prefix("apply=")
             && let Some((id, raw)) = v.split_once('|')
             && let Some(prior) = Prior::decode(raw)
@@ -894,6 +951,14 @@ fn save_runtime_mode(store: &Store, runtime: &Runtime, sync: bool) {
     }
     if let Some(profile) = &runtime.profile {
         let _ = writeln!(text, "profile={profile}");
+    }
+    if let Some(priority) = &runtime.priority {
+        let _ = writeln!(
+            text,
+            "priority={}|{}",
+            priority.package,
+            priority.ifaces.join(",")
+        );
     }
     for applied in &runtime.applied {
         let _ = writeln!(text, "apply={}|{}", applied.id, applied.prior.encode());
@@ -1709,6 +1774,185 @@ fn verify_prior(id: &str, prior: &Prior) -> bool {
     }
 }
 
+const PRIO_CHAIN: &str = "GamePrio";
+
+fn parse_package_uid(text: &str) -> Option<u32> {
+    text.lines().find_map(|line| {
+        let (_, rest) = line.split_once("uid:")?;
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        digits.parse().ok()
+    })
+}
+
+fn package_uid(package: &str) -> Option<u32> {
+    let output = run_command("pm", &["list", "packages", "-U", package])?;
+    output
+        .status
+        .success()
+        .then(|| parse_package_uid(&String::from_utf8_lossy(&output.stdout)))
+        .flatten()
+}
+
+fn netfilter_bin(name: &str) -> Option<String> {
+    let mut candidates = vec![name.to_string()];
+    for dir in [
+        "/system/bin",
+        "/system/xbin",
+        "/vendor/bin",
+        "/product/bin",
+        "/system_ext/bin",
+    ] {
+        candidates.push(format!("{dir}/{name}"));
+    }
+    candidates.into_iter().find(|path| {
+        Command::new(path)
+            .arg("-V")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    })
+}
+
+fn netfilter_target_ok(targets: &str, name: &str) -> bool {
+    match fs::read_to_string(targets) {
+        Ok(text) => text.split_whitespace().any(|t| t == name),
+        Err(_) => true,
+    }
+}
+
+fn nf(bin: &str, args: &[&str]) -> bool {
+    Command::new(bin)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+fn priority_rules_clear(bin: &str, iface: &str) {
+    for _ in 0..8 {
+        if !nf(
+            bin,
+            &[
+                "-w", "-t", "mangle", "-D", "OUTPUT", "-o", iface, "-j", PRIO_CHAIN,
+            ],
+        ) {
+            break;
+        }
+    }
+    nf(bin, &["-w", "-t", "mangle", "-F", PRIO_CHAIN]);
+    nf(bin, &["-w", "-t", "mangle", "-X", PRIO_CHAIN]);
+}
+
+fn priority_rules_apply(bin: &str, iface: &str, uid: u32, targets: &str) -> bool {
+    let uid_text = uid.to_string();
+    nf(bin, &["-w", "-t", "mangle", "-N", PRIO_CHAIN]);
+    if !nf(bin, &["-w", "-t", "mangle", "-F", PRIO_CHAIN]) {
+        return false;
+    }
+    let hooked = nf(
+        bin,
+        &[
+            "-w", "-t", "mangle", "-C", "OUTPUT", "-o", iface, "-j", PRIO_CHAIN,
+        ],
+    ) || nf(
+        bin,
+        &[
+            "-w", "-t", "mangle", "-A", "OUTPUT", "-o", iface, "-j", PRIO_CHAIN,
+        ],
+    );
+    if !hooked {
+        priority_rules_clear(bin, iface);
+        return false;
+    }
+    let installed = netfilter_target_ok(targets, "DSCP")
+        && nf(
+            bin,
+            &[
+                "-w",
+                "-t",
+                "mangle",
+                "-A",
+                PRIO_CHAIN,
+                "-m",
+                "owner",
+                "--uid-owner",
+                &uid_text,
+                "-p",
+                "udp",
+                "-j",
+                "DSCP",
+                "--set-dscp-class",
+                "EF",
+            ],
+        );
+    if !installed {
+        priority_rules_clear(bin, iface);
+    }
+    installed
+}
+
+fn priority_apply(package: &str) -> Result<PriorityRuntime, String> {
+    let ifaces = net_interfaces();
+    if ifaces.is_empty() {
+        return Err("no eligible interface".to_string());
+    }
+    let uid = package_uid(package).ok_or_else(|| "uid unavailable".to_string())?;
+    let mut installed = 0;
+    for iface in &ifaces {
+        for (name, targets) in [
+            ("iptables", "/proc/net/ip_tables_targets"),
+            ("ip6tables", "/proc/net/ip6_tables_targets"),
+        ] {
+            if let Some(bin) = netfilter_bin(name)
+                && priority_rules_apply(&bin, iface, uid, targets)
+            {
+                installed += 1;
+            }
+        }
+    }
+    if installed == 0 {
+        for iface in &ifaces {
+            for name in ["iptables", "ip6tables"] {
+                if let Some(bin) = netfilter_bin(name) {
+                    priority_rules_clear(&bin, iface);
+                }
+            }
+        }
+        return Err("netfilter DSCP rules unavailable".to_string());
+    }
+    Ok(PriorityRuntime {
+        package: package.to_string(),
+        detail: format!("dscp EF on {}", ifaces.join(", ")),
+        ifaces,
+    })
+}
+
+fn priority_revert(state: &PriorityRuntime) {
+    let mut seen = HashSet::new();
+    let mut names = state.ifaces.clone();
+    if let Ok(entries) = fs::read_dir("/sys/class/net") {
+        names.extend(
+            entries
+                .filter_map(Result::ok)
+                .map(|e| e.file_name().to_string_lossy().into_owned()),
+        );
+    }
+    for iface in names {
+        if !valid_iface(&iface) || !seen.insert(iface.clone()) {
+            continue;
+        }
+        for name in ["iptables", "ip6tables"] {
+            if let Some(bin) = netfilter_bin(name) {
+                priority_rules_clear(&bin, &iface);
+            }
+        }
+    }
+}
+
 fn baseline_path(store: &Store) -> PathBuf {
     store.path("Baseline.state")
 }
@@ -1803,6 +2047,14 @@ fn valid_package(package: &str) -> bool {
         && package
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_')
+}
+
+fn valid_iface(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 16
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
 }
 
 fn usable_package(package: &str) -> bool {
@@ -2121,6 +2373,7 @@ struct Pending {
 struct Engine {
     store: Store,
     profiles: HashMap<String, String>,
+    priorities: HashSet<String>,
     runtime: Runtime,
     front: Option<String>,
     pending: Option<Pending>,
@@ -2134,6 +2387,7 @@ impl Engine {
     fn new(store: Store) -> Engine {
         Engine {
             profiles: store.profiles(),
+            priorities: store.priorities(),
             runtime: load_runtime(&store),
             store,
             front: None,
@@ -2154,7 +2408,7 @@ impl Engine {
                 self.profiles.len()
             ),
         );
-        if !self.runtime.applied.is_empty() {
+        if self.runtime.priority.is_some() || !self.runtime.applied.is_empty() {
             self.revert_guarded();
             self.store
                 .log("Info", "recovered previous session, tweaks restored");
@@ -2186,15 +2440,24 @@ impl Engine {
                 if stamp != map_stamp {
                     map_stamp = stamp;
                     let next = self.store.profiles();
-                    if next != self.profiles {
-                        self.profiles = next;
+                    let next_priority = self.store.priorities();
+                    let changed = next != self.profiles || next_priority != self.priorities;
+                    self.profiles = next;
+                    self.priorities = next_priority;
+                    if changed {
                         self.store.log(
                             "Info",
-                            &format!("profiles reloaded | {}", self.profiles.len()),
+                            &format!(
+                                "profiles reloaded | {} | priority {}",
+                                self.profiles.len(),
+                                self.priorities.len()
+                            ),
                         );
                         if let Some(top) = top_package().filter(|p| usable_package(p)) {
                             self.front = None;
                             self.foreground(top);
+                        } else if let Some(front) = self.front.clone() {
+                            self.sync_priority(&front);
                         }
                     }
                 }
@@ -2341,6 +2604,7 @@ impl Engine {
     fn want(&mut self, desired: Option<String>, package: String) {
         if desired == self.runtime.profile {
             self.pending = None;
+            self.sync_priority(&package);
             return;
         }
         if matches!(&self.pending, Some(p) if p.profile == desired) {
@@ -2366,6 +2630,7 @@ impl Engine {
         if desired != self.runtime.profile {
             self.assess(&package, true);
         }
+        self.sync_priority(&package);
     }
 
     fn warm(&mut self, wanted: bool) {
@@ -2518,14 +2783,55 @@ impl Engine {
     }
 
     fn revert_guarded(&mut self) {
-        if self.runtime.applied.is_empty() {
+        if self.runtime.applied.is_empty() && self.runtime.priority.is_none() {
             return;
         }
         let _lock = self.store.lock();
         self.revert_locked();
     }
 
+    fn revert_priority(&mut self) {
+        let Some(state) = self.runtime.priority.take() else {
+            return;
+        };
+        priority_revert(&state);
+        self.store
+            .log("Info", &format!("priority | {} cleared", state.package));
+        save_runtime(&self.store, &self.runtime);
+    }
+
+    fn sync_priority(&mut self, package: &str) {
+        let wanted = self.screen_on
+            && self.profiles.get(package).map(String::as_str) == Some("Gaming")
+            && self.priorities.contains(package);
+        if wanted {
+            if self
+                .runtime
+                .priority
+                .as_ref()
+                .is_some_and(|p| p.package == package)
+            {
+                return;
+            }
+            self.revert_priority();
+            match priority_apply(package) {
+                Ok(state) => {
+                    self.store
+                        .log("Info", &format!("priority | {package} | {}", state.detail));
+                    self.runtime.priority = Some(state);
+                    save_runtime(&self.store, &self.runtime);
+                }
+                Err(error) => self
+                    .store
+                    .log("Error", &format!("priority | {package} failed: {error}")),
+            }
+        } else if self.runtime.priority.is_some() {
+            self.revert_priority();
+        }
+    }
+
     fn revert_locked(&mut self) {
+        self.revert_priority();
         let applied = std::mem::take(&mut self.runtime.applied);
         for entry in applied.iter().rev() {
             match restore_prior(&self.store, &entry.id, &entry.prior) {
@@ -2760,6 +3066,46 @@ fn cmd_profile(store: &Store, args: &[String]) {
     }
 }
 
+fn cmd_priority(store: &Store, args: &[String]) {
+    match args.first().map(String::as_str) {
+        Some("get") => {
+            let mut entries: Vec<_> = store.priorities().into_iter().collect();
+            entries.sort();
+            for package in entries {
+                println!("{package}=1");
+            }
+        }
+        Some("set") if args.len() >= 3 => {
+            let (package, state) = (args[1].trim(), args[2].trim());
+            let on = match state {
+                "on" | "1" => true,
+                "off" | "0" => false,
+                _ => {
+                    println!("FAIL:invalid state");
+                    return;
+                }
+            };
+            if !valid_package(package) {
+                println!("FAIL:invalid package");
+                return;
+            }
+            if store.profiles().get(package).map(String::as_str) != Some("Gaming") {
+                println!("FAIL:not gaming");
+                return;
+            }
+            println!(
+                "{}",
+                if store.set_priority(package, on) {
+                    "OK"
+                } else {
+                    "FAIL:save"
+                }
+            );
+        }
+        _ => println!("usage: priority get | set <package> <on|off>"),
+    }
+}
+
 fn test_tweak(store: &Store, id: &str, value: &str) -> String {
     if find_tweak(id).is_none() {
         return "FAIL:unknown tweak".to_string();
@@ -2892,7 +3238,7 @@ fn cmd_stop(store: &Store) {
         let _ = fs::remove_file(pid_path(store));
     }
     let runtime = load_runtime(store);
-    if !runtime.applied.is_empty() {
+    if !runtime.applied.is_empty() || runtime.priority.is_some() {
         let _lock = store.lock();
         let mut engine = Engine::new(store.clone());
         engine.runtime = runtime;
@@ -3572,6 +3918,7 @@ fn usage() {
     println!("  boot | start | stop | status | run");
     println!("  bootstrap | boot-state");
     println!("  profile get | set <package> <Gaming|Multitasking|None> | clear <package>");
+    println!("  priority get | set <package> <on|off>");
     println!("  pref get <id> | set <id> <value> | clear <id> | test <id> <value>");
     println!("  tweaks | foreground | state | revert | baseline | daemon-log [lines]");
     println!("  check <id> | probe-qdisc | probe-tcp-cc | uplink <mbps>");
@@ -3595,6 +3942,7 @@ fn main() {
         Some("bootstrap") => cmd_bootstrap(&store),
         Some("boot-state") => cmd_boot_state(&store),
         Some("profile") => cmd_profile(&store, &args[1..]),
+        Some("priority") => cmd_priority(&store, &args[1..]),
         Some("pref") => cmd_pref(&store, &args[1..]),
         Some("tweaks") => cmd_tweaks(),
         Some("check") => cmd_check(&store, args.get(1).map_or("", String::as_str)),
@@ -3670,6 +4018,16 @@ mod tests {
         assert_eq!(package_from_text("screen_toggled: 0"), None);
         assert!(!valid_package("no-dot"));
         assert!(valid_package("com.foo_bar"));
+    }
+
+    #[test]
+    fn package_uid_parsing() {
+        assert_eq!(
+            parse_package_uid("package:com.mobile.legends uid:10234\n"),
+            Some(10234)
+        );
+        assert_eq!(parse_package_uid("package:com.foo\n"), None);
+        assert_eq!(parse_package_uid(""), None);
     }
 
     #[test]
@@ -3776,7 +4134,6 @@ mod tests {
         );
         assert!(baseline_prior(&store, "Missing").is_none());
 
-        // Kernel fingerprint invalidates legacy/stale baselines
         assert!(baseline_matches("KERNEL|Linux 6.1 #1\nNetDev Max Backlog|V|4096|\n", "Linux 6.1 #1"));
         assert!(!baseline_matches("NetDev Max Backlog|V|4096|\n", "Linux 6.1 #1"));
         assert!(!baseline_matches("KERNEL|Linux 6.1 #1\n", "Linux 6.1 #2"));
@@ -3818,6 +4175,23 @@ mod tests {
             parse_ping_rtts("2 packets transmitted, 0 received, 100% packet loss, time 1001ms\n").1,
             0
         );
+    }
+
+    #[test]
+    fn priority_follows_gaming_profile() {
+        let dir = std::env::temp_dir().join(format!("vinnet_prio_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::with_dir(dir.clone());
+        assert!(store.set_profile("com.game.one", "Gaming"));
+        assert!(store.set_priority("com.game.one", true));
+        assert!(store.priorities().contains("com.game.one"));
+        assert!(store.set_profile("com.game.one", "Multitasking"));
+        assert!(store.priorities().is_empty());
+        assert!(store.set_profile("com.game.one", "Gaming"));
+        assert!(store.set_priority("com.game.one", true));
+        assert!(store.set_priority("com.game.one", false));
+        assert!(store.priorities().is_empty());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

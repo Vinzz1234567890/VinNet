@@ -60,6 +60,7 @@
     'Channel': 'Kanal',
     'Feedback': 'Umpan Balik',
     'Gaming': 'Gaming',
+    'Priority': 'Prioritas',
     'Multitasking': 'Multitasking',
     'All': 'Semua',
     'Custom': 'Kustom',
