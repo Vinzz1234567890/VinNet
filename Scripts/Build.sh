@@ -23,7 +23,7 @@ for abi in $ABIS; do
 done
 
 out="$ROOT/Module/Toast/VinNetToast.apk"
-if [ -n "${FORCE:-}" ] || stale "$out" "$ROOT/Toast" "$ROOT/Scripts/Toast.sh" "$ROOT/Scripts/Icon.py" "$ROOT/Module/module.prop" "$ROOT/Module/webroot/Assets/VinNetBanner1.webp"; then
+if [ -n "${FORCE:-}" ] || stale "$out" "$ROOT/Toast" "$ROOT/Scripts/Toast.sh" "$ROOT/Scripts/Icon.py" "$ROOT/Module/module.prop" "$ROOT/Module/webroot/Assets/VinNetBanner3.webp"; then
     echo ">> Toast"
     sh "$ROOT/Scripts/Toast.sh"
 else
