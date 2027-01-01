@@ -1866,14 +1866,26 @@ function SyncAppProfile(Row, Choice) {
     }
     SyncAppPriority(Row);
 }
+
+function PlayOnce(Element, Class) {
+    if (!Element) return;
+    Element.classList.remove(Class);
+    void Element.offsetWidth;
+    Element.classList.add(Class);
+    Element.addEventListener('animationend', () => Element.classList.remove(Class), { once: true });
+}
+
 function SyncAppPriority(Row) {
     const Control = Row.querySelector('.AppPriority');
     if (!Control) return;
     const Gaming = Row.dataset.choice === 'Gaming' && Row.dataset.settable !== 'false';
     const On = Gaming && Profiles.Priority.has(Row.dataset.package);
+    const Known = Row.dataset.priority !== undefined, Was = Row.dataset.priority === '1';
+    Row.dataset.priority = On ? '1' : '0';
     const Slot = Row.querySelector('.AppPrioritySlot'), Input = Control.querySelector('.AppPriorityInput'), Label = T('Priority');
     if (Slot) {
         Slot.classList.toggle('AppPriorityHidden', !Gaming);
+        Slot.toggleAttribute('inert', !Gaming);
         Slot.setAttribute('aria-hidden', Gaming ? 'false' : 'true');
     }
     Control.classList.toggle('AppPriorityOn', On);
@@ -1882,7 +1894,11 @@ function SyncAppPriority(Row) {
         if (Input.getAttribute('aria-label') !== Label) Input.setAttribute('aria-label', Label);
     }
     const Mark = Row.querySelector('.AppPriorityMark');
-    if (Mark) Mark.hidden = !On;
+    if (Mark) {
+        Mark.hidden = !On;
+        if (Known && On && !Was) PlayOnce(Mark, 'PriorityMarkIn');
+    }
+    if (Known && On && !Was) PlayOnce(Control.querySelector('.AppPriorityGlyph'), 'PriorityPop');
 }
 const AppRowFor = Package => Profiles.Rows.get(Package) || null;
 const AppLabelFor = Package => Profiles.ByPackage.get(Package)?.Label || Package;
@@ -1955,6 +1971,7 @@ function CommitPriority(Package, On) {
     if (Row) SyncAppPriority(Row);
     const Token = (Profiles.PriorityTokens.get(Package) || 0) + 1;
     Profiles.PriorityTokens.set(Package, Token);
+    Profiles.Epoch++;
     SetPriorityBusy(Package, true);
 
     ProfileQueue = ProfileQueue.then(async () => {
@@ -2120,11 +2137,11 @@ async function LoadBootState() {
 async function SyncProfiles() {
     if (!window.ksu || typeof window.ksu.exec !== 'function') return;
     const Epoch = Profiles.Epoch;
-    let Raw = '', RawPriority = '';
+    let Raw = '', RawPriority = '', PriorityOk = true;
     try { Raw = await exec(`sh ${Service} profile get`); }
     catch (Err) { Log('Profiles', `sync | ${Err || 'failed'}`); return; }
     try { RawPriority = await exec(`sh ${Service} priority get`); }
-    catch (Err) { Log('Priority', `sync | ${Err || 'failed'}`); }
+    catch (Err) { PriorityOk = false; Log('Priority', `sync | ${Err || 'failed'}`); }
     if (Profiles.Epoch !== Epoch) return;
     const Stored = new Map();
     for (const Line of Raw.split('\n')) {
@@ -2139,6 +2156,7 @@ async function SyncProfiles() {
     for (const Package of Profiles.Tokens.keys()) {
         Pending.has(Package) ? Profiles.Selected.set(Package, Pending.get(Package)) : Profiles.Selected.delete(Package);
     }
+    if (!PriorityOk) return;
     const StoredPriority = new Set();
     for (const Line of RawPriority.split('\n')) {
         const At = Line.indexOf('=');

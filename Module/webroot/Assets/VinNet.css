@@ -1409,6 +1409,8 @@ textarea {
 }
 .AppPriority.AppPriorityOn .AppPriorityGlyph {
     color: var(--pri);
+}
+.AppPriorityGlyph.PriorityPop {
     animation: PriorityGlyphPop 0.32s var(--spring);
 }
 @keyframes PriorityGlyphPop {
@@ -1461,6 +1463,9 @@ textarea {
 .AppPrioritySwitch input:checked~.SwitchTrack .SwitchThumb {
     transform: translateY(-50%) translateX(14px) scale(1.5);
 }
+.AppPrioritySwitch:has(input:disabled) .SwitchTrack {
+    border-width: 2px;
+}
 .AppPriorityMark {
     display: inline-grid;
     place-items: center;
@@ -1470,6 +1475,8 @@ textarea {
     background: var(--pri-mix-14);
     color: var(--pri);
     flex-shrink: 0;
+}
+.AppPriorityMark.PriorityMarkIn {
     animation: PriorityMarkIn 0.28s var(--spring);
 }
 @keyframes PriorityMarkIn {

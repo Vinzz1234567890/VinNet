@@ -1794,25 +1794,35 @@ fn package_uid(package: &str) -> Option<u32> {
 }
 
 fn netfilter_bin(name: &str) -> Option<String> {
-    let mut candidates = vec![name.to_string()];
-    for dir in [
-        "/system/bin",
-        "/system/xbin",
-        "/vendor/bin",
-        "/product/bin",
-        "/system_ext/bin",
-    ] {
-        candidates.push(format!("{dir}/{name}"));
-    }
-    candidates.into_iter().find(|path| {
-        Command::new(path)
-            .arg("-V")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
+    static IPTABLES: OnceLock<Option<String>> = OnceLock::new();
+    static IP6TABLES: OnceLock<Option<String>> = OnceLock::new();
+    let slot = match name {
+        "iptables" => &IPTABLES,
+        "ip6tables" => &IP6TABLES,
+        _ => return None,
+    };
+    slot.get_or_init(|| {
+        let mut candidates = vec![name.to_string()];
+        for dir in [
+            "/system/bin",
+            "/system/xbin",
+            "/vendor/bin",
+            "/product/bin",
+            "/system_ext/bin",
+        ] {
+            candidates.push(format!("{dir}/{name}"));
+        }
+        candidates.into_iter().find(|path| {
+            Command::new(path)
+                .arg("-V")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        })
     })
+    .clone()
 }
 
 fn netfilter_target_ok(targets: &str, name: &str) -> bool {
@@ -1832,7 +1842,7 @@ fn nf(bin: &str, args: &[&str]) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-fn priority_rules_clear(bin: &str, iface: &str) {
+fn priority_hook_clear(bin: &str, iface: &str) {
     for _ in 0..8 {
         if !nf(
             bin,
@@ -1843,17 +1853,27 @@ fn priority_rules_clear(bin: &str, iface: &str) {
             break;
         }
     }
+}
+
+fn priority_chain_clear(bin: &str) {
     nf(bin, &["-w", "-t", "mangle", "-F", PRIO_CHAIN]);
     nf(bin, &["-w", "-t", "mangle", "-X", PRIO_CHAIN]);
 }
 
-fn priority_rules_apply(bin: &str, iface: &str, uid: u32, targets: &str) -> bool {
-    let uid_text = uid.to_string();
-    nf(bin, &["-w", "-t", "mangle", "-N", PRIO_CHAIN]);
-    if !nf(bin, &["-w", "-t", "mangle", "-F", PRIO_CHAIN]) {
-        return false;
+fn priority_clear(ifaces: &[String]) {
+    for name in ["iptables", "ip6tables"] {
+        let Some(bin) = netfilter_bin(name) else {
+            continue;
+        };
+        for iface in ifaces {
+            priority_hook_clear(&bin, iface);
+        }
+        priority_chain_clear(&bin);
     }
-    let hooked = nf(
+}
+
+fn priority_hook_apply(bin: &str, iface: &str) -> bool {
+    nf(
         bin,
         &[
             "-w", "-t", "mangle", "-C", "OUTPUT", "-o", iface, "-j", PRIO_CHAIN,
@@ -1863,9 +1883,13 @@ fn priority_rules_apply(bin: &str, iface: &str, uid: u32, targets: &str) -> bool
         &[
             "-w", "-t", "mangle", "-A", "OUTPUT", "-o", iface, "-j", PRIO_CHAIN,
         ],
-    );
-    if !hooked {
-        priority_rules_clear(bin, iface);
+    )
+}
+
+fn priority_chain_apply(bin: &str, uid: u32, targets: &str) -> bool {
+    let uid_text = uid.to_string();
+    nf(bin, &["-w", "-t", "mangle", "-N", PRIO_CHAIN]);
+    if !nf(bin, &["-w", "-t", "mangle", "-F", PRIO_CHAIN]) {
         return false;
     }
     let installed = netfilter_target_ok(targets, "DSCP")
@@ -1890,7 +1914,7 @@ fn priority_rules_apply(bin: &str, iface: &str, uid: u32, targets: &str) -> bool
             ],
         );
     if !installed {
-        priority_rules_clear(bin, iface);
+        priority_chain_clear(bin);
     }
     installed
 }
@@ -1901,27 +1925,31 @@ fn priority_apply(package: &str) -> Result<PriorityRuntime, String> {
         return Err("no eligible interface".to_string());
     }
     let uid = package_uid(package).ok_or_else(|| "uid unavailable".to_string())?;
-    let mut installed = 0;
-    for iface in &ifaces {
-        for (name, targets) in [
-            ("iptables", "/proc/net/ip_tables_targets"),
-            ("ip6tables", "/proc/net/ip6_tables_targets"),
-        ] {
-            if let Some(bin) = netfilter_bin(name)
-                && priority_rules_apply(&bin, iface, uid, targets)
-            {
-                installed += 1;
-            }
+    let mut active = 0;
+    for (name, targets) in [
+        ("iptables", "/proc/net/ip_tables_targets"),
+        ("ip6tables", "/proc/net/ip6_tables_targets"),
+    ] {
+        let Some(bin) = netfilter_bin(name) else {
+            continue;
+        };
+        if !priority_chain_apply(&bin, uid, targets) {
+            continue;
         }
-    }
-    if installed == 0 {
+        let mut hooks = 0;
         for iface in &ifaces {
-            for name in ["iptables", "ip6tables"] {
-                if let Some(bin) = netfilter_bin(name) {
-                    priority_rules_clear(&bin, iface);
-                }
+            if priority_hook_apply(&bin, iface) {
+                hooks += 1;
             }
         }
+        if hooks == 0 {
+            priority_chain_clear(&bin);
+            continue;
+        }
+        active += 1;
+    }
+    if active == 0 {
+        priority_clear(&ifaces);
         return Err("netfilter DSCP rules unavailable".to_string());
     }
     Ok(PriorityRuntime {
@@ -1941,16 +1969,11 @@ fn priority_revert(state: &PriorityRuntime) {
                 .map(|e| e.file_name().to_string_lossy().into_owned()),
         );
     }
-    for iface in names {
-        if !valid_iface(&iface) || !seen.insert(iface.clone()) {
-            continue;
-        }
-        for name in ["iptables", "ip6tables"] {
-            if let Some(bin) = netfilter_bin(name) {
-                priority_rules_clear(&bin, &iface);
-            }
-        }
-    }
+    let ifaces: Vec<String> = names
+        .into_iter()
+        .filter(|n| valid_iface(n) && seen.insert(n.clone()))
+        .collect();
+    priority_clear(&ifaces);
 }
 
 fn baseline_path(store: &Store) -> PathBuf {
@@ -3089,7 +3112,7 @@ fn cmd_priority(store: &Store, args: &[String]) {
                 println!("FAIL:invalid package");
                 return;
             }
-            if store.profiles().get(package).map(String::as_str) != Some("Gaming") {
+            if on && store.profiles().get(package).map(String::as_str) != Some("Gaming") {
                 println!("FAIL:not gaming");
                 return;
             }
@@ -3261,6 +3284,14 @@ fn cmd_state(store: &Store) {
     println!("applied={}", runtime.applied.len());
     for a in &runtime.applied {
         println!("  {} | {:?}", a.id, a.prior);
+    }
+    match &runtime.priority {
+        Some(priority) => println!(
+            "priority={} ({})",
+            priority.package,
+            priority.ifaces.join(",")
+        ),
+        None => println!("priority="),
     }
     println!("profiles={}", store.profiles().len());
 }
@@ -4018,6 +4049,40 @@ mod tests {
         assert_eq!(package_from_text("screen_toggled: 0"), None);
         assert!(!valid_package("no-dot"));
         assert!(valid_package("com.foo_bar"));
+    }
+
+    #[test]
+    fn interface_names_are_validated() {
+        assert!(valid_iface("wlan0"));
+        assert!(valid_iface("rmnet_data0"));
+        assert!(valid_iface("eth0.100"));
+        assert!(!valid_iface(""));
+        assert!(!valid_iface("wlan0;rm"));
+        assert!(!valid_iface("averyveryverylongname"));
+    }
+
+    #[test]
+    fn priority_runtime_round_trip() {
+        let dir = std::env::temp_dir().join(format!("vinnet_priortime_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::with_dir(dir.clone());
+        let runtime = Runtime {
+            priority: Some(PriorityRuntime {
+                package: "com.game.one".into(),
+                ifaces: vec!["wlan0".into(), "rmnet_data0".into()],
+                detail: String::new(),
+            }),
+            ..Runtime::default()
+        };
+        save_runtime_mode(&store, &runtime, false);
+        let loaded = load_runtime(&store);
+        let state = loaded.priority.expect("priority state");
+        assert_eq!(state.package, "com.game.one");
+        assert_eq!(
+            state.ifaces,
+            vec!["wlan0".to_string(), "rmnet_data0".to_string()]
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
