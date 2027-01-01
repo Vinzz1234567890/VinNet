@@ -1364,6 +1364,21 @@ textarea {
     min-width: 0;
 }
 
+.AppPrioritySlot {
+    display: grid;
+    grid-template-rows: 1fr;
+    opacity: 1;
+    transition: grid-template-rows 0.24s var(--ease-smooth), opacity 0.18s var(--ease-smooth);
+}
+.AppPrioritySlot.AppPriorityHidden {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    pointer-events: none;
+}
+.AppPriorityInner {
+    min-height: 0;
+    overflow: hidden;
+}
 .AppPriority {
     display: flex;
     align-items: center;
@@ -1374,21 +1389,17 @@ textarea {
     border-radius: 14px;
     background: var(--surf-c);
     cursor: pointer;
-    transition: background-color 0.22s var(--ease-smooth), border-color 0.22s var(--ease-smooth);
-    animation: PriorityReveal 0.24s var(--ease-smooth);
+    transition: background-color 0.22s var(--ease-smooth), border-color 0.22s var(--ease-smooth), transform 0.15s var(--ease-smooth);
 }
-@keyframes PriorityReveal {
-    from {
-        opacity: 0;
-        transform: translateY(-4px);
-    }
+.AppPriority:not([data-saving]):active {
+    transform: scale(0.985);
 }
 .AppPriority[data-saving] {
     opacity: 0.55;
     pointer-events: none;
     cursor: progress;
 }
-.AppPriority:has(.AppPriorityInput:checked) {
+.AppPriority.AppPriorityOn {
     background: color-mix(in srgb, var(--pri) 8%, var(--surf-c));
     border-color: color-mix(in srgb, var(--pri) 32%, var(--divider));
 }
@@ -1403,24 +1414,34 @@ textarea {
     flex-shrink: 0;
     transition: background-color 0.22s var(--ease-smooth), color 0.22s var(--ease-smooth), transform 0.22s var(--ease-smooth);
 }
-.AppPriority:has(.AppPriorityInput:checked) .AppPriorityGlyph {
+.AppPriority.AppPriorityOn .AppPriorityGlyph {
     background: var(--pri);
     color: var(--on-pri);
     transform: scale(1.06);
+    animation: PriorityGlyphPop 0.32s var(--spring);
+}
+@keyframes PriorityGlyphPop {
+    0% {
+        transform: scale(0.84);
+    }
+    60% {
+        transform: scale(1.14);
+    }
+    100% {
+        transform: scale(1.06);
+    }
 }
 .AppPriorityIcon {
     width: 18px;
     height: 18px;
     fill: currentColor;
 }
-.AppPriorityBody {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
+.AppPriorityTitle {
     flex: 1;
     min-width: 0;
-}
-.AppPriorityTitle {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: var(--fs-body);
     font-weight: 600;
     color: var(--on-surf);
@@ -1428,10 +1449,6 @@ textarea {
 .AppPrioritySwitch {
     margin-top: 0;
     pointer-events: none;
-}
-.AppPriorityInput:focus-visible+.SwitchTrack {
-    outline: 2px solid var(--pri);
-    outline-offset: 2px;
 }
 .AppPriorityMark {
     display: inline-grid;
@@ -1442,20 +1459,18 @@ textarea {
     background: var(--pri-mix-14);
     color: var(--pri);
     flex-shrink: 0;
+    animation: PriorityMarkIn 0.28s var(--spring);
+}
+@keyframes PriorityMarkIn {
+    from {
+        opacity: 0;
+        transform: scale(0.5);
+    }
 }
 .AppPriorityMark svg {
     width: 13px;
     height: 13px;
     fill: currentColor;
-}
-@media (prefers-reduced-motion: reduce) {
-    .AppPriority {
-        animation: none;
-    }
-    .AppPriority,
-    .AppPriorityGlyph {
-        transition: none;
-    }
 }
 .AppProfileGroup[data-saving] {
     opacity: 0.65;

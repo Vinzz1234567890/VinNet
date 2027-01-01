@@ -1871,8 +1871,12 @@ function SyncAppPriority(Row) {
     if (!Control) return;
     const Gaming = Row.dataset.choice === 'Gaming' && Row.dataset.settable !== 'false';
     const On = Gaming && Profiles.Priority.has(Row.dataset.package);
-    const Input = Control.querySelector('.AppPriorityInput'), Label = T('Priority');
-    Control.hidden = !Gaming;
+    const Slot = Row.querySelector('.AppPrioritySlot'), Input = Control.querySelector('.AppPriorityInput'), Label = T('Priority');
+    if (Slot) {
+        Slot.classList.toggle('AppPriorityHidden', !Gaming);
+        Slot.setAttribute('aria-hidden', Gaming ? 'false' : 'true');
+    }
+    Control.classList.toggle('AppPriorityOn', On);
     if (Input) {
         if (Input.checked !== On) Input.checked = On;
         if (Input.getAttribute('aria-label') !== Label) Input.setAttribute('aria-label', Label);
@@ -2287,8 +2291,7 @@ function SetupEventListeners() {
                     if (!Row.isConnected || !Row.classList.contains('AppOpen')) return;
                     const Rect = Row.getBoundingClientRect();
                     if (Rect.bottom > BottomLimit) {
-                        const Behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
-                        Row.closest('.Page')?.scrollBy({ top: Rect.bottom - BottomLimit + 8, behavior: Behavior });
+                        Row.closest('.Page')?.scrollBy({ top: Rect.bottom - BottomLimit + 8, behavior: 'smooth' });
                     }
                 }, 240);
             }

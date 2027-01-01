@@ -533,21 +533,23 @@
                         <button type="button" class="AppProfileOption" role="radio" aria-checked="false"
                             data-profile="Multitasking" data-i18n="Multitasking">Multitasking</button>
                     </div>
-                    <label class="AppPriority" hidden>
-                        <span class="AppPriorityGlyph" aria-hidden="true">
-                            <svg class="AppPriorityIcon" viewBox="0 0 24 24">
-                                <path
-                                    d="M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z" />
-                            </svg>
-                        </span>
-                        <span class="AppPriorityBody">
-                            <span class="AppPriorityTitle" data-i18n="Priority">Priority</span>
-                        </span>
-                        <span class="Switch AppPrioritySwitch">
-                            <input type="checkbox" class="AppPriorityInput" role="switch" aria-label="Priority">
-                            <span class="SwitchTrack"><span class="SwitchThumb"></span></span>
-                        </span>
-                    </label>
+                    <div class="AppPrioritySlot AppPriorityHidden" aria-hidden="true">
+                        <div class="AppPriorityInner">
+                            <label class="AppPriority">
+                                <span class="AppPriorityGlyph" aria-hidden="true">
+                                    <svg class="AppPriorityIcon" viewBox="0 0 24 24">
+                                        <path
+                                            d="M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z" />
+                                    </svg>
+                                </span>
+                                <span class="AppPriorityTitle" data-i18n="Priority">Priority</span>
+                                <span class="Switch AppPrioritySwitch">
+                                    <input type="checkbox" class="AppPriorityInput" role="switch" aria-label="Priority">
+                                    <span class="SwitchTrack"><span class="SwitchThumb"></span></span>
+                                </span>
+                            </label>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
