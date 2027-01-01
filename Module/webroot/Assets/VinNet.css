@@ -1365,72 +1365,98 @@ textarea {
 }
 
 .AppPriority {
-    display: inline-flex;
+    display: flex;
     align-items: center;
-    justify-content: center;
-    width: 36px;
-    height: 36px;
-    padding: 0;
-    border: 1px solid transparent;
-    border-radius: 999px;
-    background: transparent;
-    color: var(--on-surf-var);
-    flex-shrink: 0;
+    gap: 12px;
+    margin: 0 0 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--divider);
+    border-radius: 14px;
+    background: var(--surf-c);
     cursor: pointer;
-    transition: background-color 0.2s var(--ease-smooth), border-color 0.2s var(--ease-smooth), color 0.2s var(--ease-smooth), opacity 0.2s var(--ease-smooth), transform 0.15s ease;
+    transition: background-color 0.22s var(--ease-smooth), border-color 0.22s var(--ease-smooth);
+    animation: PriorityReveal 0.24s var(--ease-smooth);
 }
-
+@keyframes PriorityReveal {
+    from {
+        opacity: 0;
+        transform: translateY(-4px);
+    }
+}
 .AppPriority[data-saving] {
     opacity: 0.55;
     pointer-events: none;
     cursor: progress;
 }
-
-.AppPriority.PriorityIn {
-    animation: PriorityIn 0.28s var(--ease-smooth);
+.AppPriority:has(.AppPriorityInput:checked) {
+    background: color-mix(in srgb, var(--pri) 8%, var(--surf-c));
+    border-color: color-mix(in srgb, var(--pri) 32%, var(--divider));
 }
-
-@keyframes PriorityIn {
-    from {
-        opacity: 0;
-        transform: scale(0.7);
-    }
+.AppPriorityGlyph {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    background: var(--surf-hi);
+    color: var(--on-surf-var);
+    flex-shrink: 0;
+    transition: background-color 0.22s var(--ease-smooth), color 0.22s var(--ease-smooth), transform 0.22s var(--ease-smooth);
 }
-
-.AppPriority:active {
-    transform: scale(0.92);
+.AppPriority:has(.AppPriorityInput:checked) .AppPriorityGlyph {
+    background: var(--pri);
+    color: var(--on-pri);
+    transform: scale(1.06);
 }
-
 .AppPriorityIcon {
     width: 18px;
     height: 18px;
     fill: currentColor;
+}
+.AppPriorityBody {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+}
+.AppPriorityTitle {
+    font-size: var(--fs-body);
+    font-weight: 600;
+    color: var(--on-surf);
+}
+.AppPrioritySwitch {
+    margin-top: 0;
+    pointer-events: none;
+}
+.AppPriorityInput:focus-visible+.SwitchTrack {
+    outline: 2px solid var(--pri);
+    outline-offset: 2px;
+}
+.AppPriorityMark {
+    display: inline-grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    background: var(--pri-mix-14);
+    color: var(--pri);
     flex-shrink: 0;
 }
-
-.AppPriority[aria-checked="true"] {
-    background: color-mix(in srgb, var(--pri) 14%, var(--surf-c));
-    color: var(--pri);
+.AppPriorityMark svg {
+    width: 13px;
+    height: 13px;
+    fill: currentColor;
 }
-
-.AppPriority[aria-checked="true"] .AppPriorityIcon {
-    animation: PriorityPop 0.35s var(--ease-smooth);
-}
-
-@keyframes PriorityPop {
-    0% {
-        transform: scale(0.55);
+@media (prefers-reduced-motion: reduce) {
+    .AppPriority {
+        animation: none;
     }
-
-    60% {
-        transform: scale(1.18);
-    }
-
-    100% {
-        transform: none;
+    .AppPriority,
+    .AppPriorityGlyph {
+        transition: none;
     }
 }
-
 .AppProfileGroup[data-saving] {
     opacity: 0.65;
 }
@@ -1448,9 +1474,8 @@ textarea {
         color: var(--on-surf);
     }
 
-    .AppPriority:not([aria-checked="true"]):hover {
-        background: color-mix(in srgb, var(--on-surf-var) 12%, transparent);
-        color: var(--on-surf);
+    .AppPriority:not([data-saving]):hover {
+        border-color: color-mix(in srgb, var(--on-surf-var) 24%, var(--divider));
     }
 }
 
@@ -1988,6 +2013,13 @@ textarea {
 [data-theme="MiuiX"] .AppProfileGroup {
     border: 0;
     border-radius: var(--mx-ctl);
+}
+[data-theme="MiuiX"] .AppPriority {
+    border: 0;
+    border-radius: var(--mx-ctl);
+}
+[data-theme="MiuiX"] .AppPriorityGlyph {
+    border-radius: 9px;
 }
 
 [data-theme="MiuiX"] .AppProfileOption {

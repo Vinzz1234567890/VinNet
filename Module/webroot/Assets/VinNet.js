@@ -1865,36 +1865,21 @@ function SyncAppProfile(Row, Choice) {
         }
     }
     SyncAppPriority(Row);
-    if (Changed && Active === 'Gaming' && Row.dataset.settable !== 'false') {
-        const Button = Row.querySelector('.AppPriority');
-        if (Button && !Button.hidden) {
-            Button.classList.remove('PriorityIn');
-            void Button.offsetWidth;
-            Button.classList.add('PriorityIn');
-            Button.addEventListener('animationend', () => Button.classList.remove('PriorityIn'), { once: true });
-        }
-    }
 }
-
 function SyncAppPriority(Row) {
-    const Button = Row.querySelector('.AppPriority');
-    if (!Button) return;
+    const Control = Row.querySelector('.AppPriority');
+    if (!Control) return;
     const Gaming = Row.dataset.choice === 'Gaming' && Row.dataset.settable !== 'false';
     const On = Gaming && Profiles.Priority.has(Row.dataset.package);
-    const Label = T('Priority');
-    Button.hidden = !Gaming;
-    Button.setAttribute('aria-checked', On ? 'true' : 'false');
-    const Icon = Button.querySelector('.AppPriorityIcon'), Path = Icon?.querySelector('path');
-    if (Icon && Path) {
-        const D = Icon.dataset[On ? 'fill' : 'outline'];
-        if (Path.getAttribute('d') !== D) Path.setAttribute('d', D);
+    const Input = Control.querySelector('.AppPriorityInput'), Label = T('Priority');
+    Control.hidden = !Gaming;
+    if (Input) {
+        if (Input.checked !== On) Input.checked = On;
+        if (Input.getAttribute('aria-label') !== Label) Input.setAttribute('aria-label', Label);
     }
-    if (Button.getAttribute('aria-label') !== Label) {
-        Button.setAttribute('aria-label', Label);
-        Button.title = Label;
-    }
+    const Mark = Row.querySelector('.AppPriorityMark');
+    if (Mark) Mark.hidden = !On;
 }
-
 const AppRowFor = Package => Profiles.Rows.get(Package) || null;
 const AppLabelFor = Package => Profiles.ByPackage.get(Package)?.Label || Package;
 const AppHasProfile = Package => { const V = Profiles.Selected.get(Package); return V === 'Gaming' || V === 'Multitasking'; };
@@ -1951,10 +1936,12 @@ function CommitProfile(Package, Profile) {
 }
 
 function SetPriorityBusy(Package, Busy) {
-    const Button = AppRowFor(Package)?.querySelector('.AppPriority');
-    if (!Button) return;
-    Button.toggleAttribute('data-saving', Busy);
-    Button.setAttribute('aria-busy', Busy ? 'true' : 'false');
+    const Control = AppRowFor(Package)?.querySelector('.AppPriority');
+    if (!Control) return;
+    Control.toggleAttribute('data-saving', Busy);
+    Control.setAttribute('aria-busy', Busy ? 'true' : 'false');
+    const Input = Control.querySelector('.AppPriorityInput');
+    if (Input) Input.disabled = Busy;
 }
 
 function CommitPriority(Package, On) {
@@ -2021,6 +2008,7 @@ function CreateAppRow(App) {
         Note.textContent = T('Unsupported');
         Group.after(Note);
     }
+    for (const El of Row.querySelectorAll('[data-i18n]')) El.textContent = T(El.dataset.i18n);
     return Row;
 }
 
@@ -2228,6 +2216,11 @@ function SetupEventListeners() {
             ApplyDisableToast(Event.target.checked);
             return;
         }
+        if (Event.target.matches('.AppPriorityInput')) {
+            const Package = Event.target.closest('.AppRow')?.dataset.package;
+            if (Package) CommitPriority(Package, Event.target.checked);
+            return;
+        }
         if (Event.target.matches('#PageTweaks input[type="checkbox"]')) {
             ApplyTweak(Event.target.dataset.tweakId, Event.target.checked);
         }
@@ -2271,12 +2264,6 @@ function SetupEventListeners() {
             return;
         }
 
-        const PriorityButton = Event.target.closest('.AppPriority');
-        if (PriorityButton) {
-            const Package = PriorityButton.closest('.AppRow')?.dataset.package;
-            if (Package) CommitPriority(Package, !Profiles.Priority.has(Package));
-            return;
-        }
 
         const AppOption = Event.target.closest('.AppProfileOption');
         if (AppOption) {
