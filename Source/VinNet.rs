@@ -1886,6 +1886,65 @@ fn priority_hook_apply(bin: &str, iface: &str) -> bool {
     )
 }
 
+fn priority_rules_ok(text: &str) -> bool {
+    ["udp", "tcp"].iter().all(|proto| {
+        text.lines().any(|line| {
+            line.contains(" -j DSCP ")
+                && line.contains(&format!(" -p {proto} "))
+                && (line.contains("0x2e") || line.contains("EF"))
+        })
+    })
+}
+
+fn priority_chain_ok(bin: &str) -> bool {
+    let Some(out) = run_command(bin, &["-w", "-t", "mangle", "-S", PRIO_CHAIN]) else {
+        return false;
+    };
+    out.status.success() && priority_rules_ok(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn priority_active(state: &PriorityRuntime) -> bool {
+    for name in ["iptables", "ip6tables"] {
+        let Some(bin) = netfilter_bin(name) else {
+            continue;
+        };
+        if !priority_chain_ok(&bin) {
+            continue;
+        }
+        if state.ifaces.iter().all(|iface| {
+            nf(
+                &bin,
+                &[
+                    "-w", "-t", "mangle", "-C", "OUTPUT", "-o", iface, "-j", PRIO_CHAIN,
+                ],
+            )
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
+fn prio_rule<'a>(uid: &'a str, proto: &'a str) -> [&'a str; 15] {
+    [
+        "-w",
+        "-t",
+        "mangle",
+        "-A",
+        PRIO_CHAIN,
+        "-m",
+        "owner",
+        "--uid-owner",
+        uid,
+        "-p",
+        proto,
+        "-j",
+        "DSCP",
+        "--set-dscp-class",
+        "EF",
+    ]
+}
+
 fn priority_chain_apply(bin: &str, uid: u32, targets: &str) -> bool {
     let uid_text = uid.to_string();
     nf(bin, &["-w", "-t", "mangle", "-N", PRIO_CHAIN]);
@@ -1893,26 +1952,9 @@ fn priority_chain_apply(bin: &str, uid: u32, targets: &str) -> bool {
         return false;
     }
     let installed = netfilter_target_ok(targets, "DSCP")
-        && nf(
-            bin,
-            &[
-                "-w",
-                "-t",
-                "mangle",
-                "-A",
-                PRIO_CHAIN,
-                "-m",
-                "owner",
-                "--uid-owner",
-                &uid_text,
-                "-p",
-                "udp",
-                "-j",
-                "DSCP",
-                "--set-dscp-class",
-                "EF",
-            ],
-        );
+        && ["udp", "tcp"]
+            .iter()
+            .all(|proto| nf(bin, &prio_rule(&uid_text, proto)));
     if !installed {
         priority_chain_clear(bin);
     }
@@ -1943,6 +1985,9 @@ fn priority_apply(package: &str) -> Result<PriorityRuntime, String> {
             }
         }
         if hooks == 0 {
+            for iface in &ifaces {
+                priority_hook_clear(&bin, iface);
+            }
             priority_chain_clear(&bin);
             continue;
         }
@@ -2479,8 +2524,8 @@ impl Engine {
                         if let Some(top) = top_package().filter(|p| usable_package(p)) {
                             self.front = None;
                             self.foreground(top);
-                        } else if let Some(front) = self.front.clone() {
-                            self.sync_priority(&front);
+                        } else {
+                            self.sync_priority();
                         }
                     }
                 }
@@ -2627,7 +2672,8 @@ impl Engine {
     fn want(&mut self, desired: Option<String>, package: String) {
         if desired == self.runtime.profile {
             self.pending = None;
-            self.sync_priority(&package);
+            self.assess(&package, false);
+            self.sync_priority();
             return;
         }
         if matches!(&self.pending, Some(p) if p.profile == desired) {
@@ -2642,18 +2688,13 @@ impl Engine {
     }
 
     fn commit(&mut self, pending: Pending) {
-        let (package, desired) = match top_package().filter(|p| usable_package(p)) {
-            Some(p) => {
-                let d = self.profiles.get(&p).cloned();
-                (p, d)
-            }
-            None => (pending.package, pending.profile),
-        };
+        let package = top_package()
+            .filter(|p| usable_package(p))
+            .unwrap_or(pending.package);
         self.front = Some(package.clone());
-        if desired != self.runtime.profile {
-            self.assess(&package, true);
-        }
-        self.sync_priority(&package);
+        let desired = self.profiles.get(&package).cloned();
+        self.assess(&package, desired != self.runtime.profile);
+        self.sync_priority();
     }
 
     fn warm(&mut self, wanted: bool) {
@@ -2823,21 +2864,27 @@ impl Engine {
         save_runtime(&self.store, &self.runtime);
     }
 
-    fn sync_priority(&mut self, package: &str) {
-        let wanted = self.screen_on
-            && self.profiles.get(package).map(String::as_str) == Some("Gaming")
-            && self.priorities.contains(package);
-        if wanted {
-            if self
-                .runtime
-                .priority
-                .as_ref()
-                .is_some_and(|p| p.package == package)
+    fn priority_target(&self) -> Option<String> {
+        if !self.screen_on || self.runtime.profile.as_deref() != Some("Gaming") {
+            return None;
+        }
+        self.runtime
+            .package
+            .clone()
+            .filter(|p| self.priorities.contains(p))
+    }
+
+    fn sync_priority(&mut self) {
+        if let Some(package) = self.priority_target() {
+            if let Some(state) = &self.runtime.priority
+                && state.package == package
+                && state.ifaces == net_interfaces()
+                && priority_active(state)
             {
                 return;
             }
             self.revert_priority();
-            match priority_apply(package) {
+            match priority_apply(&package) {
                 Ok(state) => {
                     self.store
                         .log("Info", &format!("priority | {package} | {}", state.detail));
@@ -4083,6 +4130,59 @@ mod tests {
             vec!["wlan0".to_string(), "rmnet_data0".to_string()]
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn priority_follows_applied_profile_state() {
+        let dir = std::env::temp_dir().join(format!("vinnet_priotarget_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::with_dir(dir.clone());
+        assert!(store.set_profile("com.game.one", "Gaming"));
+        assert!(store.set_priority("com.game.one", true));
+        let mut engine = Engine::new(store);
+        assert_eq!(engine.priority_target(), None);
+
+        engine.runtime.profile = Some("Gaming".into());
+        engine.runtime.package = Some("com.game.one".into());
+        assert_eq!(engine.priority_target().as_deref(), Some("com.game.one"));
+
+        engine.runtime.package = Some("com.game.two".into());
+        assert_eq!(engine.priority_target(), None);
+
+        engine.runtime.package = Some("com.game.one".into());
+        engine.runtime.profile = Some("Multitasking".into());
+        assert_eq!(engine.priority_target(), None);
+
+        engine.runtime.profile = Some("Gaming".into());
+        engine.screen_on = false;
+        assert_eq!(engine.priority_target(), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn priority_rules_require_both_protocols() {
+        let full = "-A GamePrio -p udp -m owner --uid-owner 10344 -j DSCP --set-dscp 0x2e\n\
+                    -A GamePrio -p tcp -m owner --uid-owner 10344 -j DSCP --set-dscp 0x2e\n";
+        assert!(priority_rules_ok(full));
+        assert!(!priority_rules_ok(
+            "-A GamePrio -p udp -m owner --uid-owner 10344 -j DSCP --set-dscp 0x2e\n"
+        ));
+        assert!(priority_rules_ok(
+            "-A GamePrio -p udp -j DSCP --set-dscp-class EF\n\
+             -A GamePrio -p tcp -j DSCP --set-dscp-class EF\n"
+        ));
+    }
+
+    #[test]
+    fn priority_marks_tcp_and_udp() {
+        for proto in ["udp", "tcp"] {
+            let rule = prio_rule("10123", proto);
+            assert_eq!(rule[4], PRIO_CHAIN);
+            assert_eq!(&rule[5..9], &["-m", "owner", "--uid-owner", "10123"]);
+            assert_eq!(rule[9], "-p");
+            assert_eq!(rule[10], proto);
+            assert_eq!(&rule[11..], &["-j", "DSCP", "--set-dscp-class", "EF"]);
+        }
     }
 
     #[test]
