@@ -21,13 +21,10 @@
 
 - Moved the Priority switch and active-state marker into each app's profile panel.
 - Updated the dashboard header, navigation, profile controls, and MiuiX styles.
-- Removed the dashboard header description and redundant page metadata descriptions.
-
-### 🎞️Animations
-
 - Added page transitions, pull-to-refresh, and bounce feedback.
 - Added dashboard value and tweak-card transitions.
 - Added animations for priority state changes and toast notifications.
+- Removed the dashboard header description and redundant page metadata descriptions.
 
 ### ⚙️Logic
 
