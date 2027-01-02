@@ -1867,12 +1867,19 @@ function SyncAppProfile(Row, Choice) {
     SyncAppPriority(Row);
 }
 
-function PlayOnce(Element, Class) {
-    if (!Element) return;
-    Element.classList.remove(Class);
-    void Element.offsetWidth;
-    Element.classList.add(Class);
-    Element.addEventListener('animationend', () => Element.classList.remove(Class), { once: true });
+function PlayAnimations(Entries) {
+    for (const [Element, Class] of Entries) if (Element) Element.classList.remove(Class);
+    const First = Entries.find(([Element]) => Element)?.[0];
+    if (First) void First.offsetWidth;
+    for (const [Element, Class] of Entries) if (Element) {
+        Element.classList.add(Class);
+        const Done = Event => {
+            if (Event.target !== Element) return;
+            Element.classList.remove(Class);
+            Element.removeEventListener('animationend', Done);
+        };
+        Element.addEventListener('animationend', Done);
+    }
 }
 
 function SyncAppPriority(Row) {
@@ -1894,14 +1901,15 @@ function SyncAppPriority(Row) {
         if (Input.getAttribute('aria-label') !== Label) Input.setAttribute('aria-label', Label);
     }
     const Mark = Row.querySelector('.AppPriorityMark');
-    if (Mark) {
-        Mark.hidden = !On;
-        if (Known && On && !Was) PlayOnce(Mark, 'PriorityMarkIn');
-    }
+    if (Mark) Mark.hidden = !On;
     if (Known && On !== Was) {
-        PlayOnce(Control.querySelector('.AppPriorityGlyph'), On ? 'PriorityPop' : 'PrioritySettle');
-        PlayOnce(Control, On ? 'PriorityFlashOn' : 'PriorityFlashOff');
-        PlayOnce(Control.querySelector('.AppPrioritySwitch'), On ? 'PriorityRing' : 'PriorityRingOff');
+        const Animations = [
+            [Control.querySelector('.AppPriorityGlyph'), On ? 'PriorityPop' : 'PrioritySettle'],
+            [Control, On ? 'PriorityFlashOn' : 'PriorityFlashOff'],
+            [Control.querySelector('.AppPrioritySwitch'), On ? 'PriorityRing' : 'PriorityRingOff'],
+        ];
+        if (On) Animations.push([Mark, 'PriorityMarkIn']);
+        PlayAnimations(Animations);
     }
 }
 const AppRowFor = Package => Profiles.Rows.get(Package) || null;

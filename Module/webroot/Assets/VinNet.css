@@ -1378,10 +1378,10 @@ textarea {
 .AppPriorityInner {
     min-height: 0;
     overflow: hidden;
-    transition: transform 0.28s var(--ease-smooth);
+    transition: translate 0.28s var(--ease-smooth);
 }
 .AppPrioritySlot.AppPriorityHidden .AppPriorityInner {
-    transform: translateY(-6px);
+    translate: 0 -6px;
 }
 .AppPriority {
     display: flex;
@@ -1392,10 +1392,10 @@ textarea {
     border-radius: 10px;
     background: transparent;
     cursor: pointer;
-    transition: background-color 0.22s var(--ease-smooth), transform 0.15s var(--ease-smooth);
+    transition: background-color 0.22s var(--ease-smooth), scale 0.15s var(--ease-smooth);
 }
 .AppPriority:not([data-saving]):active {
-    transform: scale(0.99);
+    scale: 0.99;
 }
 .AppPriority.PriorityFlashOn {
     animation: PriorityFlashOn 0.42s var(--ease-smooth);
@@ -1404,12 +1404,20 @@ textarea {
     animation: PriorityFlashOff 0.32s var(--ease-smooth);
 }
 @keyframes PriorityFlashOn {
-    from {
+    0%,
+    100% {
+        background-color: transparent;
+    }
+    35% {
         background-color: color-mix(in srgb, var(--pri) 14%, transparent);
     }
 }
 @keyframes PriorityFlashOff {
-    from {
+    0%,
+    100% {
+        background-color: transparent;
+    }
+    35% {
         background-color: color-mix(in srgb, var(--on-surf-var) 10%, transparent);
     }
 }
@@ -1435,21 +1443,28 @@ textarea {
 }
 @keyframes PriorityGlyphPop {
     0% {
-        transform: scale(0.72) rotate(-24deg);
+        scale: 0.72;
+        rotate: -24deg;
     }
     55% {
-        transform: scale(1.22) rotate(8deg);
+        scale: 1.22;
+        rotate: 8deg;
     }
     100% {
-        transform: none;
+        scale: 1;
+        rotate: 0deg;
     }
 }
 .AppPriorityGlyph.PrioritySettle {
     animation: PriorityGlyphSettle 0.26s var(--ease-smooth);
 }
 @keyframes PriorityGlyphSettle {
+    0%,
+    100% {
+        scale: 1;
+    }
     45% {
-        transform: scale(0.84);
+        scale: 0.84;
     }
 }
 .AppPriorityIcon {
@@ -1541,7 +1556,8 @@ textarea {
 @keyframes PriorityMarkIn {
     from {
         opacity: 0;
-        transform: scale(0.42) rotate(-30deg);
+        scale: 0.42;
+        rotate: -30deg;
         box-shadow: 0 0 0 0 var(--pri-mix-40);
     }
     to {
