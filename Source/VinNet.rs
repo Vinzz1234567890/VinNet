@@ -918,8 +918,17 @@ fn load_runtime(store: &Store) -> Runtime {
             runtime.profile = Some(v.to_string());
         } else if let Some(v) = line.strip_prefix("priority=") {
             let mut parts = v.split('|');
-            if let (Some(package), Some(ifaces)) = (parts.next(), parts.next())
-                && valid_package(package)
+            if let (Some(package), Some(ifaces), Some(uid_raw), Some(ds_raw), Some(wl_raw), None) = (
+                parts.next(),
+                parts.next(),
+                parts.next(),
+                parts.next(),
+                parts.next(),
+                parts.next(),
+            ) && valid_package(package)
+                && let Ok(uid) = uid_raw.parse::<u32>()
+                && matches!(ds_raw, "0" | "1")
+                && matches!(wl_raw, "0" | "1")
             {
                 let ifaces: Vec<String> = ifaces
                     .split(',')
@@ -927,15 +936,12 @@ fn load_runtime(store: &Store) -> Runtime {
                     .map(str::to_string)
                     .collect();
                 if !ifaces.is_empty() {
-                    let uid = parts.next().and_then(|s| s.parse::<u32>().ok());
-                    let ds_enabled = parts.next().is_some_and(|s| s == "1");
-                    let wl_added = parts.next().is_some_and(|s| s == "1");
                     runtime.priority = Some(PriorityRuntime {
                         package: package.to_string(),
                         ifaces,
-                        uid,
-                        ds_enabled,
-                        wl_added,
+                        uid: Some(uid),
+                        ds_enabled: ds_raw == "1",
+                        wl_added: wl_raw == "1",
                         detail: String::new(),
                     });
                 }
@@ -1916,25 +1922,32 @@ fn priority_chain_ok(bin: &str) -> bool {
 }
 
 fn priority_active(state: &PriorityRuntime) -> bool {
-    for name in ["iptables", "ip6tables"] {
+    let mut active = 0;
+    for (name, targets) in [
+        ("iptables", "/proc/net/ip_tables_targets"),
+        ("ip6tables", "/proc/net/ip6_tables_targets"),
+    ] {
         let Some(bin) = netfilter_bin(name) else {
             continue;
         };
-        if !priority_chain_ok(&bin) {
+        if !netfilter_target_ok(targets, "DSCP") {
             continue;
         }
-        if state.ifaces.iter().all(|iface| {
-            nf(
-                &bin,
-                &[
-                    "-w", "-t", "mangle", "-C", "OUTPUT", "-o", iface, "-j", PRIO_CHAIN,
-                ],
-            )
-        }) {
-            return true;
+        let hooks_ok = priority_chain_ok(&bin)
+            && state.ifaces.iter().all(|iface| {
+                nf(
+                    &bin,
+                    &[
+                        "-w", "-t", "mangle", "-C", "OUTPUT", "-o", iface, "-j", PRIO_CHAIN,
+                    ],
+                )
+            });
+        if !hooks_ok {
+            return false;
         }
+        active += 1;
     }
-    false
+    active > 0
 }
 
 fn prio_rule<'a>(uid: &'a str, proto: &'a str) -> [&'a str; 15] {
@@ -2005,7 +2018,6 @@ fn netpolicy_apply(uid: u32) -> (bool, bool) {
     } else if cmd_netpolicy(&["add", "restrict-background-whitelist", &uid_text]).is_some() {
         true
     } else {
-        // Don't enable Data Saver if the game itself couldn't be whitelisted.
         return (false, false);
     };
     let ds_enabled = if was_enabled {
@@ -2045,7 +2057,6 @@ fn priority_chain_apply(bin: &str, uid: u32, gms_uid: Option<u32>, targets: &str
         priority_chain_clear(bin);
         return None;
     }
-    // Fail-closed: only demote remaining traffic to CS1 if game, GMS, and system UIDs RETURN first.
     let gms_ok = match gms_uid.filter(|&g| g != uid) {
         Some(gms) => nf(bin, &prio_return_rule(&gms.to_string())),
         None => true,
@@ -2070,7 +2081,7 @@ fn priority_chain_apply(bin: &str, uid: u32, gms_uid: Option<u32>, targets: &str
     Some(cs1_ok)
 }
 
-fn priority_apply(package: &str) -> Result<PriorityRuntime, String> {
+fn priority_apply(package: &str, keep_ds: bool) -> Result<PriorityRuntime, String> {
     let ifaces = net_interfaces();
     if ifaces.is_empty() {
         return Err("no eligible interface".to_string());
@@ -2110,6 +2121,7 @@ fn priority_apply(package: &str) -> Result<PriorityRuntime, String> {
         return Err("netfilter DSCP rules unavailable".to_string());
     }
     let (ds_enabled, wl_added) = netpolicy_apply(uid);
+    let ds_enabled = ds_enabled || keep_ds;
     let mut detail = format!("dscp EF on {}", ifaces.join(", "));
     if cs1_active {
         detail.push_str(" + CS1");
@@ -2602,6 +2614,9 @@ impl Engine {
                 self.profiles.len()
             ),
         );
+        if self.runtime.priority.is_none() {
+            priority_clear(&net_interfaces());
+        }
         if self.runtime.priority.is_some() || !self.runtime.applied.is_empty() {
             self.revert_guarded();
             self.store
@@ -3009,17 +3024,29 @@ impl Engine {
             {
                 return;
             }
-            self.revert_priority();
-            match priority_apply(&package) {
+            let prev_ds = if let Some(mut prev) = self.runtime.priority.take() {
+                let keep_ds = prev.ds_enabled;
+                prev.ds_enabled = false;
+                priority_revert(&prev);
+                save_runtime(&self.store, &self.runtime);
+                keep_ds
+            } else {
+                false
+            };
+            match priority_apply(&package, prev_ds) {
                 Ok(state) => {
                     self.store
                         .log("Info", &format!("priority | {package} | {}", state.detail));
                     self.runtime.priority = Some(state);
                     save_runtime(&self.store, &self.runtime);
                 }
-                Err(error) => self
-                    .store
-                    .log("Error", &format!("priority | {package} failed: {error}")),
+                Err(error) => {
+                    if prev_ds {
+                        netpolicy_revert(None, true, false);
+                    }
+                    self.store
+                        .log("Error", &format!("priority | {package} failed: {error}"));
+                }
             }
         } else if self.runtime.priority.is_some() {
             self.revert_priority();
@@ -4261,15 +4288,8 @@ mod tests {
         assert_eq!(state.uid, Some(10234));
         assert!(state.ds_enabled);
         assert!(state.wl_added);
-
-        // Legacy 2-field state must still load cleanly without touching netpolicy on revert.
         fs::write(store.path("Runtime.state"), "priority=com.game.old|wlan0\n").unwrap();
-        let legacy = load_runtime(&store).priority.expect("legacy state");
-        assert_eq!(legacy.package, "com.game.old");
-        assert_eq!(legacy.ifaces, vec!["wlan0".to_string()]);
-        assert_eq!(legacy.uid, None);
-        assert!(!legacy.ds_enabled);
-        assert!(!legacy.wl_added);
+        assert!(load_runtime(&store).priority.is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 
