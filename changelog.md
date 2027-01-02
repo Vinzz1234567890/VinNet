@@ -2,7 +2,55 @@
 
 ---
 
-## v1.2.8-Griad - 2026-11-27 - Latest
+## v1.2.9-Eviy - 2026-12-18 - Latest
+
+<img src="https://raw.githubusercontent.com/Vinzz1234567890/VinNet/Pre-release/Module/webroot/Assets/VinNetBanner3.webp" alt="VinNet 1.2.9 banner" width="100%" />
+
+### ✨Features
+
+- Added TCP Congestion Control selector that lists algorithms supported by the device.
+- Added TCP Thin Linear Timeouts to the Multitasking profile.
+- Added per-app Gaming Priority to mark outgoing TCP and UDP packets with DSCP EF
+- Added Disable Toast to suppress profile-change notifications.
+- Added reset action that restores a tweak's captured system baseline.
+- Added Indonesian translations for the new settings, tweaks, and reset errors.
+- Added monitoring and environment status indicators.
+- Added dynamic contributor list.
+
+### 🎨Appearance
+
+- Moved the Priority switch and active-state marker into each app's profile panel.
+- Updated the dashboard header, navigation, profile controls, and MiuiX styles.
+- Removed the dashboard header description and redundant page metadata descriptions.
+
+### 🎞️Animations
+
+- Added page transitions, pull-to-refresh, and bounce feedback.
+- Added dashboard value and tweak-card transitions.
+- Added animations for priority state changes and toast notifications.
+
+### ⚙️Logic
+
+- Changed priority handling to mark the foreground Gaming app's TCP and UDP packets, verify DSCP rules, and clear them on profile exit, screen off, or daemon recovery.
+- Changed reset handling to restore the captured baseline for the selected tweak or interface, then reread live state.
+- Changed Disable Toast to persist and control profile-change notifications.
+
+### 📦Optimizations
+
+- Reused app rows and cached netfilter binary discovery.
+- Reduced Banner3 from 35.8 KB to 14.2 KB.
+- Reduced the Toast APK from 57.9 KB to 41.5 KB.
+
+### 🔧Bug fixes
+
+- Fixed failed resets to preserve the previous selection and report the error.
+- Fixed tweak selectors and device-default state synchronization.
+- Fixed monitoring to handle delayed initial data and show current status.
+- Fixed toast notifications to update in sequence instead of stacking.
+
+---
+
+## v1.2.8-Griad - 2026-11-27
 
 <img src="https://raw.githubusercontent.com/Vinzz1234567890/VinNet/Pre-release/Module/webroot/Assets/VinNetBanner2.webp" alt="VinNet 1.2.8 banner" width="100%" />
 
