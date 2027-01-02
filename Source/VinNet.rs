@@ -892,6 +892,9 @@ struct Applied {
 struct PriorityRuntime {
     package: String,
     ifaces: Vec<String>,
+    uid: Option<u32>,
+    ds_enabled: bool,
+    wl_added: bool,
     detail: String,
 }
 
@@ -924,9 +927,15 @@ fn load_runtime(store: &Store) -> Runtime {
                     .map(str::to_string)
                     .collect();
                 if !ifaces.is_empty() {
+                    let uid = parts.next().and_then(|s| s.parse::<u32>().ok());
+                    let ds_enabled = parts.next().is_some_and(|s| s == "1");
+                    let wl_added = parts.next().is_some_and(|s| s == "1");
                     runtime.priority = Some(PriorityRuntime {
                         package: package.to_string(),
                         ifaces,
+                        uid,
+                        ds_enabled,
+                        wl_added,
                         detail: String::new(),
                     });
                 }
@@ -953,11 +962,14 @@ fn save_runtime_mode(store: &Store, runtime: &Runtime, sync: bool) {
         let _ = writeln!(text, "profile={profile}");
     }
     if let Some(priority) = &runtime.priority {
+        let uid = priority.uid.map_or_else(String::new, |u| u.to_string());
         let _ = writeln!(
             text,
-            "priority={}|{}",
+            "priority={}|{}|{uid}|{}|{}",
             priority.package,
-            priority.ifaces.join(",")
+            priority.ifaces.join(","),
+            u8::from(priority.ds_enabled),
+            u8::from(priority.wl_added),
         );
     }
     for applied in &runtime.applied {
@@ -1360,10 +1372,10 @@ fn qdisc_spec(store: &Store, key: &str, iface: &str) -> Option<String> {
             let up = store.pref("UpMbit").unwrap_or_default();
             let up = up.trim();
             if up.is_empty() || !up.bytes().all(|b| b.is_ascii_digit()) {
-                "cake besteffort".to_string()
+                "cake diffserv4".to_string()
             } else {
                 format!(
-                    "cake bandwidth {}kbit besteffort",
+                    "cake bandwidth {}kbit diffserv4",
                     up.parse::<u64>().unwrap_or(0) * 900
                 )
             }
@@ -1945,11 +1957,85 @@ fn prio_rule<'a>(uid: &'a str, proto: &'a str) -> [&'a str; 15] {
     ]
 }
 
-fn priority_chain_apply(bin: &str, uid: u32, targets: &str) -> bool {
+fn prio_return_rule(uid: &str) -> [&str; 11] {
+    [
+        "-w",
+        "-t",
+        "mangle",
+        "-A",
+        PRIO_CHAIN,
+        "-m",
+        "owner",
+        "--uid-owner",
+        uid,
+        "-j",
+        "RETURN",
+    ]
+}
+
+fn parse_netpolicy_enabled(text: &str) -> bool {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|t| t.eq_ignore_ascii_case("enabled") || t.eq_ignore_ascii_case("true"))
+}
+
+fn parse_netpolicy_whitelist_has(text: &str, uid: u32) -> bool {
+    let target = uid.to_string();
+    text.split(|c: char| !c.is_ascii_digit())
+        .any(|tok| tok == target)
+}
+
+fn cmd_netpolicy(args: &[&str]) -> Option<Output> {
+    let mut all = Vec::with_capacity(args.len() + 1);
+    all.push("netpolicy");
+    all.extend_from_slice(args);
+    run_command("cmd", &all).filter(|o| o.status.success())
+}
+
+fn netpolicy_apply(uid: u32) -> (bool, bool) {
+    let Some(get_out) = cmd_netpolicy(&["get", "restrict-background"]) else {
+        return (false, false);
+    };
+    let Some(wl_out) = cmd_netpolicy(&["list", "restrict-background-whitelist"]) else {
+        return (false, false);
+    };
+    let was_enabled = parse_netpolicy_enabled(&stdout_trim(&get_out));
+    let uid_text = uid.to_string();
+    let wl_added = if parse_netpolicy_whitelist_has(&stdout_trim(&wl_out), uid) {
+        false
+    } else if cmd_netpolicy(&["add", "restrict-background-whitelist", &uid_text]).is_some() {
+        true
+    } else {
+        // Don't enable Data Saver if the game itself couldn't be whitelisted.
+        return (false, false);
+    };
+    let ds_enabled = if was_enabled {
+        false
+    } else if cmd_netpolicy(&["set", "restrict-background", "true"]).is_some() {
+        true
+    } else {
+        if wl_added {
+            let _ = cmd_netpolicy(&["remove", "restrict-background-whitelist", &uid_text]);
+        }
+        return (false, false);
+    };
+    (ds_enabled, wl_added)
+}
+
+fn netpolicy_revert(uid: Option<u32>, ds_enabled: bool, wl_added: bool) {
+    if ds_enabled {
+        let _ = cmd_netpolicy(&["set", "restrict-background", "false"]);
+    }
+    if wl_added && let Some(u) = uid {
+        let uid_text = u.to_string();
+        let _ = cmd_netpolicy(&["remove", "restrict-background-whitelist", &uid_text]);
+    }
+}
+
+fn priority_chain_apply(bin: &str, uid: u32, gms_uid: Option<u32>, targets: &str) -> Option<bool> {
     let uid_text = uid.to_string();
     nf(bin, &["-w", "-t", "mangle", "-N", PRIO_CHAIN]);
     if !nf(bin, &["-w", "-t", "mangle", "-F", PRIO_CHAIN]) {
-        return false;
+        return None;
     }
     let installed = netfilter_target_ok(targets, "DSCP")
         && ["udp", "tcp"]
@@ -1957,8 +2043,31 @@ fn priority_chain_apply(bin: &str, uid: u32, targets: &str) -> bool {
             .all(|proto| nf(bin, &prio_rule(&uid_text, proto)));
     if !installed {
         priority_chain_clear(bin);
+        return None;
     }
-    installed
+    // Fail-closed: only demote remaining traffic to CS1 if game, GMS, and system UIDs RETURN first.
+    let gms_ok = match gms_uid.filter(|&g| g != uid) {
+        Some(gms) => nf(bin, &prio_return_rule(&gms.to_string())),
+        None => true,
+    };
+    let cs1_ok = nf(bin, &prio_return_rule(&uid_text))
+        && gms_ok
+        && nf(bin, &prio_return_rule("0-9999"))
+        && nf(
+            bin,
+            &[
+                "-w",
+                "-t",
+                "mangle",
+                "-A",
+                PRIO_CHAIN,
+                "-j",
+                "DSCP",
+                "--set-dscp-class",
+                "CS1",
+            ],
+        );
+    Some(cs1_ok)
 }
 
 fn priority_apply(package: &str) -> Result<PriorityRuntime, String> {
@@ -1967,7 +2076,9 @@ fn priority_apply(package: &str) -> Result<PriorityRuntime, String> {
         return Err("no eligible interface".to_string());
     }
     let uid = package_uid(package).ok_or_else(|| "uid unavailable".to_string())?;
+    let gms_uid = package_uid("com.google.android.gms");
     let mut active = 0;
+    let mut cs1_active = false;
     for (name, targets) in [
         ("iptables", "/proc/net/ip_tables_targets"),
         ("ip6tables", "/proc/net/ip6_tables_targets"),
@@ -1975,9 +2086,9 @@ fn priority_apply(package: &str) -> Result<PriorityRuntime, String> {
         let Some(bin) = netfilter_bin(name) else {
             continue;
         };
-        if !priority_chain_apply(&bin, uid, targets) {
+        let Some(cs1_ok) = priority_chain_apply(&bin, uid, gms_uid, targets) else {
             continue;
-        }
+        };
         let mut hooks = 0;
         for iface in &ifaces {
             if priority_hook_apply(&bin, iface) {
@@ -1992,19 +2103,34 @@ fn priority_apply(package: &str) -> Result<PriorityRuntime, String> {
             continue;
         }
         active += 1;
+        cs1_active |= cs1_ok;
     }
     if active == 0 {
         priority_clear(&ifaces);
         return Err("netfilter DSCP rules unavailable".to_string());
     }
+    let (ds_enabled, wl_added) = netpolicy_apply(uid);
+    let mut detail = format!("dscp EF on {}", ifaces.join(", "));
+    if cs1_active {
+        detail.push_str(" + CS1");
+    }
+    if ds_enabled {
+        detail.push_str(" + data-saver");
+    } else if wl_added {
+        detail.push_str(" + wl");
+    }
     Ok(PriorityRuntime {
         package: package.to_string(),
-        detail: format!("dscp EF on {}", ifaces.join(", ")),
+        uid: Some(uid),
+        ds_enabled,
+        wl_added,
+        detail,
         ifaces,
     })
 }
 
 fn priority_revert(state: &PriorityRuntime) {
+    netpolicy_revert(state.uid, state.ds_enabled, state.wl_added);
     let mut seen = HashSet::new();
     let mut names = state.ifaces.clone();
     if let Ok(entries) = fs::read_dir("/sys/class/net") {
@@ -4117,6 +4243,9 @@ mod tests {
             priority: Some(PriorityRuntime {
                 package: "com.game.one".into(),
                 ifaces: vec!["wlan0".into(), "rmnet_data0".into()],
+                uid: Some(10234),
+                ds_enabled: true,
+                wl_added: true,
                 detail: String::new(),
             }),
             ..Runtime::default()
@@ -4129,6 +4258,18 @@ mod tests {
             state.ifaces,
             vec!["wlan0".to_string(), "rmnet_data0".to_string()]
         );
+        assert_eq!(state.uid, Some(10234));
+        assert!(state.ds_enabled);
+        assert!(state.wl_added);
+
+        // Legacy 2-field state must still load cleanly without touching netpolicy on revert.
+        fs::write(store.path("Runtime.state"), "priority=com.game.old|wlan0\n").unwrap();
+        let legacy = load_runtime(&store).priority.expect("legacy state");
+        assert_eq!(legacy.package, "com.game.old");
+        assert_eq!(legacy.ifaces, vec!["wlan0".to_string()]);
+        assert_eq!(legacy.uid, None);
+        assert!(!legacy.ds_enabled);
+        assert!(!legacy.wl_added);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -4162,15 +4303,62 @@ mod tests {
     #[test]
     fn priority_rules_require_both_protocols() {
         let full = "-A GamePrio -p udp -m owner --uid-owner 10344 -j DSCP --set-dscp 0x2e\n\
-                    -A GamePrio -p tcp -m owner --uid-owner 10344 -j DSCP --set-dscp 0x2e\n";
+                    -A GamePrio -p tcp -m owner --uid-owner 10344 -j DSCP --set-dscp 0x2e\n\
+                    -A GamePrio -m owner --uid-owner 10344 -j RETURN\n\
+                    -A GamePrio -m owner --uid-owner 0-9999 -j RETURN\n\
+                    -A GamePrio -j DSCP --set-dscp 0x08\n";
         assert!(priority_rules_ok(full));
         assert!(!priority_rules_ok(
             "-A GamePrio -p udp -m owner --uid-owner 10344 -j DSCP --set-dscp 0x2e\n"
         ));
         assert!(priority_rules_ok(
             "-A GamePrio -p udp -j DSCP --set-dscp-class EF\n\
-             -A GamePrio -p tcp -j DSCP --set-dscp-class EF\n"
+             -A GamePrio -p tcp -j DSCP --set-dscp-class EF\n\
+             -A GamePrio -j DSCP --set-dscp-class CS1\n"
         ));
+        assert!(!priority_rules_ok(
+            "-A GamePrio -j DSCP --set-dscp 0x08\n\
+             -A GamePrio -j DSCP --set-dscp-class CS1\n"
+        ));
+    }
+
+    #[test]
+    fn netpolicy_output_parsing() {
+        assert!(parse_netpolicy_enabled(
+            "Restrict background status: enabled"
+        ));
+        assert!(parse_netpolicy_enabled("ENABLED"));
+        assert!(parse_netpolicy_enabled("true"));
+        assert!(!parse_netpolicy_enabled(
+            "Restrict background status: disabled"
+        ));
+        assert!(!parse_netpolicy_enabled("false"));
+        assert!(!parse_netpolicy_enabled(""));
+
+        let wl = "Restrict background whitelisted UIDs: 1012 10123\nUID:10456";
+        assert!(parse_netpolicy_whitelist_has(wl, 1012));
+        assert!(parse_netpolicy_whitelist_has(wl, 10123));
+        assert!(parse_netpolicy_whitelist_has(wl, 10456));
+        assert!(!parse_netpolicy_whitelist_has(wl, 101));
+        assert!(!parse_netpolicy_whitelist_has(wl, 10124));
+        assert!(!parse_netpolicy_whitelist_has("", 10123));
+    }
+
+    #[test]
+    fn cake_qdisc_uses_diffserv4() {
+        let dir = std::env::temp_dir().join(format!("vinnet_cakediff_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::with_dir(dir.clone());
+        assert_eq!(
+            qdisc_spec(&store, "cake", "wlan0").as_deref(),
+            Some("cake diffserv4")
+        );
+        assert!(store.set_pref("UpMbit", "10"));
+        assert_eq!(
+            qdisc_spec(&store, "cake", "wlan0").as_deref(),
+            Some("cake bandwidth 9000kbit diffserv4")
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
