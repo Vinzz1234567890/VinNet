@@ -1293,7 +1293,7 @@ textarea {
     display: grid;
     grid-template-rows: 0fr;
     opacity: 0;
-    transition: grid-template-rows 0.24s var(--ease-smooth), opacity 0.18s var(--ease-smooth);
+    transition: grid-template-rows 0.28s var(--ease-smooth), opacity 0.2s var(--ease-smooth);
 }
 
 .AppRow.AppOpen .AppPanel {
@@ -1368,7 +1368,7 @@ textarea {
     display: grid;
     grid-template-rows: 1fr;
     opacity: 1;
-    transition: grid-template-rows 0.24s var(--ease-smooth), opacity 0.18s var(--ease-smooth);
+    transition: grid-template-rows 0.28s var(--ease-smooth), opacity 0.2s var(--ease-smooth);
 }
 .AppPrioritySlot.AppPriorityHidden {
     grid-template-rows: 0fr;
@@ -1378,6 +1378,10 @@ textarea {
 .AppPriorityInner {
     min-height: 0;
     overflow: hidden;
+    transition: transform 0.28s var(--ease-smooth);
+}
+.AppPrioritySlot.AppPriorityHidden .AppPriorityInner {
+    transform: translateY(-6px);
 }
 .AppPriority {
     display: flex;
@@ -1392,6 +1396,22 @@ textarea {
 }
 .AppPriority:not([data-saving]):active {
     transform: scale(0.99);
+}
+.AppPriority.PriorityFlashOn {
+    animation: PriorityFlashOn 0.42s var(--ease-smooth);
+}
+.AppPriority.PriorityFlashOff {
+    animation: PriorityFlashOff 0.32s var(--ease-smooth);
+}
+@keyframes PriorityFlashOn {
+    from {
+        background-color: color-mix(in srgb, var(--pri) 14%, transparent);
+    }
+}
+@keyframes PriorityFlashOff {
+    from {
+        background-color: color-mix(in srgb, var(--on-surf-var) 10%, transparent);
+    }
 }
 .AppPriority[data-saving] {
     opacity: 0.55;
@@ -1415,13 +1435,21 @@ textarea {
 }
 @keyframes PriorityGlyphPop {
     0% {
-        transform: scale(0.8);
+        transform: scale(0.72) rotate(-24deg);
     }
-    60% {
-        transform: scale(1.18);
+    55% {
+        transform: scale(1.22) rotate(8deg);
     }
     100% {
         transform: none;
+    }
+}
+.AppPriorityGlyph.PrioritySettle {
+    animation: PriorityGlyphSettle 0.26s var(--ease-smooth);
+}
+@keyframes PriorityGlyphSettle {
+    45% {
+        transform: scale(0.84);
     }
 }
 .AppPriorityIcon {
@@ -1454,11 +1482,42 @@ textarea {
 }
 .AppPrioritySwitch .SwitchTrack {
     border-radius: 12px;
+    transition: background-color 0.24s var(--ease-smooth), border-color 0.24s var(--ease-smooth);
+}
+.AppPrioritySwitch .SwitchTrack::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    pointer-events: none;
+}
+.AppPrioritySwitch.PriorityRing .SwitchTrack::after {
+    animation: PrioritySwitchRing 0.4s var(--ease-smooth);
+}
+.AppPrioritySwitch.PriorityRingOff .SwitchTrack::after {
+    animation: PrioritySwitchRingOff 0.3s var(--ease-smooth);
+}
+@keyframes PrioritySwitchRing {
+    from {
+        box-shadow: 0 0 0 0 var(--pri-mix-40);
+    }
+    to {
+        box-shadow: 0 0 0 6px transparent;
+    }
+}
+@keyframes PrioritySwitchRingOff {
+    from {
+        box-shadow: 0 0 0 0 color-mix(in srgb, var(--on-surf-var) 28%, transparent);
+    }
+    to {
+        box-shadow: 0 0 0 5px transparent;
+    }
 }
 .AppPrioritySwitch .SwitchThumb {
     left: 5px;
     width: 12px;
     height: 12px;
+    transition: transform 0.3s var(--spring), background-color 0.22s var(--ease-smooth), left 0.25s var(--spring), width 0.2s, height 0.2s, border-radius 0.2s;
 }
 .AppPrioritySwitch input:checked~.SwitchTrack .SwitchThumb {
     transform: translateY(-50%) translateX(14px) scale(1.5);
@@ -1482,7 +1541,11 @@ textarea {
 @keyframes PriorityMarkIn {
     from {
         opacity: 0;
-        transform: scale(0.5);
+        transform: scale(0.42) rotate(-30deg);
+        box-shadow: 0 0 0 0 var(--pri-mix-40);
+    }
+    to {
+        box-shadow: 0 0 0 8px transparent;
     }
 }
 .AppPriorityMark svg {

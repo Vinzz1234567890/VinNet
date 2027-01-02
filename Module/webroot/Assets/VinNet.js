@@ -1898,7 +1898,11 @@ function SyncAppPriority(Row) {
         Mark.hidden = !On;
         if (Known && On && !Was) PlayOnce(Mark, 'PriorityMarkIn');
     }
-    if (Known && On && !Was) PlayOnce(Control.querySelector('.AppPriorityGlyph'), 'PriorityPop');
+    if (Known && On !== Was) {
+        PlayOnce(Control.querySelector('.AppPriorityGlyph'), On ? 'PriorityPop' : 'PrioritySettle');
+        PlayOnce(Control, On ? 'PriorityFlashOn' : 'PriorityFlashOff');
+        PlayOnce(Control.querySelector('.AppPrioritySwitch'), On ? 'PriorityRing' : 'PriorityRingOff');
+    }
 }
 const AppRowFor = Package => Profiles.Rows.get(Package) || null;
 const AppLabelFor = Package => Profiles.ByPackage.get(Package)?.Label || Package;
