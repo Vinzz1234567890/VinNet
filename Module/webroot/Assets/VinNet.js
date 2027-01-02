@@ -1867,18 +1867,23 @@ function SyncAppProfile(Row, Choice) {
     SyncAppPriority(Row);
 }
 
+const AnimationEpoch = new WeakMap();
 function PlayAnimations(Entries) {
     for (const [Element, Class] of Entries) if (Element) Element.classList.remove(Class);
     const First = Entries.find(([Element]) => Element)?.[0];
     if (First) void First.offsetWidth;
     for (const [Element, Class] of Entries) if (Element) {
+        const Epoch = (AnimationEpoch.get(Element) || 0) + 1;
+        AnimationEpoch.set(Element, Epoch);
         Element.classList.add(Class);
         const Done = Event => {
             if (Event.target !== Element) return;
-            Element.classList.remove(Class);
             Element.removeEventListener('animationend', Done);
+            Element.removeEventListener('animationcancel', Done);
+            if (AnimationEpoch.get(Element) === Epoch) Element.classList.remove(Class);
         };
         Element.addEventListener('animationend', Done);
+        Element.addEventListener('animationcancel', Done);
     }
 }
 
@@ -1887,9 +1892,12 @@ function SyncAppPriority(Row) {
     if (!Control) return;
     const Gaming = Row.dataset.choice === 'Gaming' && Row.dataset.settable !== 'false';
     const On = Gaming && Profiles.Priority.has(Row.dataset.package);
+    const Label = T('Priority'), State = `${On ? 1 : 0}|${Gaming ? 1 : 0}|${Label}`;
+    if (Row.dataset.priorityState === State) return;
+    Row.dataset.priorityState = State;
     const Known = Row.dataset.priority !== undefined, Was = Row.dataset.priority === '1';
     Row.dataset.priority = On ? '1' : '0';
-    const Slot = Row.querySelector('.AppPrioritySlot'), Input = Control.querySelector('.AppPriorityInput'), Label = T('Priority');
+    const Slot = Row.querySelector('.AppPrioritySlot'), Input = Control.querySelector('.AppPriorityInput');
     if (Slot) {
         Slot.classList.toggle('AppPriorityHidden', !Gaming);
         Slot.toggleAttribute('inert', !Gaming);
